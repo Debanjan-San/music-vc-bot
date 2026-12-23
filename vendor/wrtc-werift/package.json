@@ -1,0 +1,11 @@
+{
+  "name": "@roamhq/wrtc",
+  "version": "0.10.0",
+  "description": "werift-backed stand-in for @roamhq/wrtc on platforms without a native prebuild (Android arm64)",
+  "license": "MIT",
+  "main": "index.cjs",
+  "types": "index.d.ts",
+  "dependencies": {
+    "werift": "^0.29.4"
+  }
+}

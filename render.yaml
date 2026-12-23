@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: music-vc-bot
+    runtime: docker
+    plan: starter
+    region: oregon
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: APP_MODE
+        value: all
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_SSL
+        value: "true"
+      - key: SESSION_ENCRYPTION_KEYS
+        sync: false
+      - key: SESSION_ENCRYPTION_PRIMARY_KEY_ID
+        value: k1
+      - key: LOG_LEVEL
+        value: info
+      - key: VOIP_MAX_CONCURRENT_CALLS
+        value: "1"

@@ -1,0 +1,26 @@
+diff --git a/dist/esm/signaling/group-call.js b/dist/esm/signaling/group-call.js
+index 5399ec4ac4c12a32d27c8ea85acf4e1ad181d577..4a2eafcd7f690e32e578fa18c2341b7eb39cf208 100644
+--- a/dist/esm/signaling/group-call.js
++++ b/dist/esm/signaling/group-call.js
+@@ -56,7 +56,7 @@ export async function buildGroupOfferStanza(deps, callId, groupJid, participants
+         users.push(buildGroupUserNode(entry));
+     }
+     return {
+-        node: callStanza(toCallServerJid(callId), 'offer', callId, callCreator, { 'group-jid': groupJid }, [...buildOfferMediaNodes(isVideo), { tag: 'group_info', attrs: {}, content: users }]),
++        node: callStanza(toCallServerJid(callId), 'offer', callId, callCreator, { 'group-jid': groupJid, lightweight: '1' }, [...buildOfferMediaNodes(isVideo), { tag: 'group_info', attrs: {}, content: users }]),
+         participants: listed
+     };
+ }
+diff --git a/dist/signaling/group-call.js b/dist/signaling/group-call.js
+index 866d4122cbc5c922806d5a24a38b2ff314a22c1f..a8a51f77308f832f07afbcc9fcfa2f272cdc502e 100644
+--- a/dist/signaling/group-call.js
++++ b/dist/signaling/group-call.js
+@@ -64,7 +64,7 @@ async function buildGroupOfferStanza(deps, callId, groupJid, participants, isVid
+         users.push(buildGroupUserNode(entry));
+     }
+     return {
+-        node: (0, call_stanza_js_1.callStanza)((0, call_stanza_js_1.toCallServerJid)(callId), 'offer', callId, callCreator, { 'group-jid': groupJid }, [...(0, lifecycle_js_1.buildOfferMediaNodes)(isVideo), { tag: 'group_info', attrs: {}, content: users }]),
++        node: (0, call_stanza_js_1.callStanza)((0, call_stanza_js_1.toCallServerJid)(callId), 'offer', callId, callCreator, { 'group-jid': groupJid, lightweight: '1' }, [...(0, lifecycle_js_1.buildOfferMediaNodes)(isVideo), { tag: 'group_info', attrs: {}, content: users }]),
+         participants: listed
+     };
+ }
