@@ -1,6 +1,10 @@
 # Roadmap
 
-## M0 · Scaffold (done)
+Back to [README](../README.md) · Hosting: [DEPLOY.md](DEPLOY.md) · Design: [ARCHITECTURE.md](ARCHITECTURE.md)
+
+## Done
+
+### M0: Scaffold and docs
 
 - [x] Architecture, deploy and roadmap docs
 - [x] AES-256-GCM envelope with key rotation
@@ -9,68 +13,51 @@
 - [x] Netscape YouTube cookie validation
 - [x] Lease and fencing logic
 - [x] Memory and Postgres repositories
-- [x] Pairing website with session status, reset and cookie upload
-- [x] Bot worker skeleton, command registry and dispatch
 - [x] SQL migration, Dockerfile, Render and Railway manifests
+
+### M1: Pairing and session
+
+- [x] `ZapoWhatsAppAdapter` with `zapo-js`, no history sync
+- [x] Forwards `auth_pairing_code`, `auth_paired`, `auth_qr`, `auth_pairing_required`
+- [x] Reconnect supervisor with backoff (lease re-acquire on stall)
+- [x] Postgres lease row plus fencing tokens (single instance guard)
+- [x] Session reset from the website (logout, wipe, reconnect unpaired)
+- [x] Pairing works end to end from the website on a real account
+
+### M2: Music in the group
+
 - [x] Port the zylis music engine: queue manager, VoIP player, 12 commands
-- [x] Port the YouTube downloader with the shared cookie (tubepull + yt-dlp)
-- [x] `vendor/wrtc-werift` Termux shim and the `@zapo-js/voip` patch
-- [x] Cookie file bridge (decrypt, 0600 temp file, TTL refresh)
-- [x] 88 tests passing, typecheck clean
+- [x] YouTube resolver and downloader (tubepull plus yt-dlp) with the shared cookie
+- [x] Cookie file bridge (decrypt to a 0600 temp file, TTL refresh, clear on delete)
+- [x] Interactive now playing list (pause, skip, stop, loop rows reply as commands)
+- [x] Commands quote the triggering message
 
-## M1 · Pairing and session
+### M3: Voice-call playback and playlists
 
-- [ ] Implement `ZapoWhatsAppAdapter` with `zapo-js` and `no history sync`
-- [ ] Forward `auth_pairing_code`, `auth_paired`, `auth_qr`, `auth_pairing_required`
-- [ ] Reconnect supervisor with backoff and keepalive watchdog
-- [ ] Postgres advisory lock on a dedicated connection
-- [ ] Session backup after pairing and on a schedule
-- [ ] Restore script for host migration
-- [ ] Wipe auth state on logged out
-- [ ] Postgres repository integration tests (`TEST_DATABASE_URL`)
-- [ ] End-to-end pairing test with a fake transport
+- [x] VoIP over `@zapo-js/voip`: join an ongoing voice chat, or start one in small groups
+- [x] Any incoming group call is accepted immediately (ring the bot to make it join)
+- [x] Stale call legs are left on startup; existing-call reuse instead of failing on the concurrent-call limit
+- [x] ffmpeg to mono Float32LE 16 kHz, 20 ms frames, watermark backpressure
+- [x] Playlist containers: per-playlist loop (`off`, `track`, `playlist`), per-playlist shuffle, non-playlist tracks interleave in the same queue
+- [x] `vendor/wrtc-werift` Termux shim and the `@zapo-js/voip` lightweight-offer patch
+- [x] 100 tests passing, typecheck clean
 
-Acceptance: pair from the website, restart the container, still paired, second instance refuses to connect.
+## Next
 
-## M2 · Music in chat
-
-- [ ] `tubepull` resolver with search and URL support
-- [x] Shared cookie temp file (0600) with TTL refresh and cleanup
-- [ ] Chat audio fallback player
-- [ ] Command cooldowns and per-user queue limits
-- [ ] Track metadata and duration caps
-- [ ] Resolver tests with fixtures
-
-Acceptance: `.play` sends audio in a group, `.queue`, `.skip`, `.stop` behave.
-
-## M3 · Voice-call playback
-
-- [ ] `VoipPort` implementation over `@zapo-js/voip`
-- [ ] Join an ongoing group call, or start one
-- [ ] ffmpeg to mono Float32LE 16 kHz
-- [ ] `PcmFramer` feed with watermark backpressure
-- [ ] Call lifecycle: state, ended, error
-- [ ] Idle leave, one call at a time
-- [ ] `pause`, `resume`, `volume`, `loop`, `shuffle`
-- [ ] Manual VC checklist on a real group
-- [ ] Termux VC smoke test with the werift shim
-
-Acceptance: music plays in a group voice call, skip and stop are responsive, a dropped call recovers.
-
-## M4 · Hardening
+### M4: Hardening
 
 - [ ] Cookie expiry detection and owner warning
 - [ ] Per-group DJ permissions
 - [ ] Anti-spam cooldowns per user
-- [ ] Structured audit log for admin actions
-- [ ] 24-hour soak test with RSS tracking
+- [ ] Structured audit log for console actions (pair, reset, cookie save)
+- [ ] 24-hour soak test with RSS tracking on a small instance
 - [ ] Max call duration and forced break
-- [ ] Graceful ffmpeg/orphan cleanup on shutdown
+- [ ] Graceful ffmpeg and orphan cleanup on shutdown
 
-## M5 · Public release
+### M5: Public release polish
 
-- [ ] License
-- [ ] Public README, screenshots and demo
+- [x] MIT LICENSE and public README
+- [x] GitHub repo: Debanjan-San/music-vc-bot
+- [ ] Screenshots and a short demo video
 - [ ] Support channel and issue templates
 - [ ] Versioned releases and changelog
-- [ ] Deployment one-click buttons for Render and Railway

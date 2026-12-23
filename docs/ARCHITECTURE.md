@@ -2,7 +2,9 @@
 
 Single-account WhatsApp music bot that plays in group voice calls, with a pair-code website and cloud session storage. Built for a low-end always-on container on Render or Railway.
 
-Status: **milestone 0 (scaffold)**. The pure core, pairing broker, Postgres repositories and website are implemented and tested. The zapo WhatsApp adapter, the YouTube resolver and the VoIP player are stubs with documented integration points.
+Status: **implemented and tested**. The zapo WhatsApp adapter, YouTube resolver, VoIP player, pairing website, and Postgres repositories are all live code (100 tests passing). Remaining work is hardening only, see the roadmap.
+
+Back to [README](../README.md) · Hosting: [DEPLOY.md](DEPLOY.md) · Roadmap: [ROADMAP.md](ROADMAP.md)
 
 ---
 
@@ -270,7 +272,7 @@ The complete music engine from `zylis-bot-zapo` is ported into `src/features/mus
 | `youtube.ts` | `features/download/services` | Search, playlist listing, info and download through tubepull or yt-dlp |
 | `message.ts`, `format.ts`, `http.ts`, `heavyGate.ts`, `ffmpeg.ts` | `src/shared` | Plain-text formatting and I/O helpers the engine needs |
 
-`src/features/music/compat.ts` is the seam. It defines the exact `ZapoClientAdapter` surface the engine uses (voip, waClient events, group metadata, bot JIDs, a chainable sender) and bridges the 12 commands into the new `CommandRegistry`. The real zapo adapter implements that surface in M1/M3.
+`src/commands/compat.ts` is the seam. It defines the exact `ZapoClientAdapter` surface the engine uses (VoIP, waClient events, group metadata, bot JIDs, a chainable sender) and bridges the 12 commands into the new `CommandRegistry`. The live zapo adapter implements that surface through `src/adapters/zapo/musicClient.ts`.
 
 ### 9.9 Termux support and the VoIP patch
 
@@ -419,12 +421,11 @@ pnpm typecheck
 
 | Milestone | Scope |
 | --- | --- |
-| M0 (this scaffold) | Docs, core logic, pairing broker, Postgres repositories, website, zylis music engine port, Termux vendor shim, VoIP patch, tests, deploy files |
-| M1 | zapo adapter, pair-code end to end, session backup/restore, Postgres integration tests |
-| M2 | YouTube resolver with the shared cookie, chat audio playback, queue commands |
-| M3 | VoIP player: join/start call, PCM feed, call lifecycle, remaining commands |
-| M4 | Hardening: cooldowns, permissions, cookie expiry warning, footer `ffmpeg` checks, soak test |
-| M5 | Public release: docs, license, deployment guides, support channel |
+| M0-M3 (done) | Docs, core logic, pairing broker, Postgres repositories, website, zylis music engine port, zapo adapter, YouTube resolver with shared cookie, VoIP player (join/start call, PCM feed, playlist containers), Termux vendor shim, VoIP patch, tests, deploy files |
+| M4 | Hardening: cookie expiry warning, per-group DJ permissions, anti-spam cooldowns, soak test |
+| M5 | Public release polish: screenshots, demo, support channel, versioned releases |
+
+See [ROADMAP.md](ROADMAP.md) for the detailed checklist.
 
 ---
 

@@ -1,14 +1,13 @@
 # zapo adapter
 
-This folder is where `zapo-js` + `@zapo-js/voip` get wired in. The scaffold only
-ships the port (`src/ports/whatsapp.ts`, `src/ports/voip.ts`) and a stub that
-throws a clear "not implemented" error.
+Back to [README](../../../README.md) · Hosting: [../../../docs/DEPLOY.md](../../../docs/DEPLOY.md) · Design: [../../../docs/ARCHITECTURE.md](../../../docs/ARCHITECTURE.md)
 
-## What the real adapter must do
+This folder holds the live WhatsApp adapter: `zapo-js` plus `@zapo-js/voip`, wired to the Postgres-backed store in `adapter.ts`, with the music engine facade in `musicClient.ts` (`createMusicClient`).
 
-1. Create the Postgres-backed store (`@zapo-js/store-postgres`) with a table
-   prefix per bot, as in `zylis-bot-zapo/src/core/zapo-factory.ts`.
-2. Create the client with history sync disabled:
+## How it is wired
+
+1. The store is `@zapo-js/store-postgres` with table prefix `zapo_music_`, created through `createStore` with every persistence domain on Postgres and messages, threads, and contacts in memory.
+2. The client is created with history sync disabled:
 
    ```ts
    const waClient = new WaClient({
@@ -20,20 +19,11 @@ throws a clear "not implemented" error.
    });
    ```
 
-3. Request the pair code with `waClient.auth.requestPairingCode(botNumber)` and
-   forward `auth_pairing_code`, `auth_paired`, `auth_qr`,
-   `auth_pairing_required` to the `WhatsAppConnectionHandlers`.
-4. Supervise reconnects with exponential backoff and a keepalive watchdog
-   (reference: `scheduleReconnect` and the keepalive timer in the zylis repo).
-5. Expose the VoIP methods listed in `src/ports/voip.ts` from
-   `waClient.voip` and forward `voip_call_state`, `voip_call_ended`,
-   `voip_call_error`.
-6. On `logged_out` / `device_removed` / `bad_session`, call
-   `onDisconnect(reason)` so the broker marks the pairing row as errored and the
-   website can ask for a new pair code.
+3. Pair codes come from `client.auth.requestPairingCode(phone)`. The events `auth_pairing_code`, `auth_paired`, `auth_qr`, and `auth_pairing_required` are forwarded to the pairing broker, which writes the code into Postgres for the website to display.
+4. Reconnects are supervised with exponential backoff. The worker lease is the hard guard: a second instance cannot hold the session.
+5. `waClient.voip` is exposed to the music engine through `createMusicClient` (start, accept, join, leave, external-audio feed, watermarks, group metadata, LID mapping).
+6. On `logged_out`, `device_removed`, or `bad_session`, the broker marks the pairing row errored and the website offers a fresh pair code. The reset button calls `client.logout()` and starts an unpaired client.
 
 ## No history sync
 
-History sync is deliberately off: it wastes RAM and disk on a low-end server,
-and this bot only needs live messages. The store keeps auth/signal state in
-Postgres and messages/threads/contacts in memory.
+History sync is deliberately off. It wastes RAM and disk on a low-end server, and this bot only needs live messages. Auth and Signal state live in Postgres; messages, threads, and contacts stay in memory.

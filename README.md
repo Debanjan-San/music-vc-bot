@@ -1,226 +1,256 @@
 # music-vc-bot
 
-Single-account WhatsApp music bot that plays in group voice calls, with a pair-code website, cloud session storage, encrypted YouTube cookie, and full playlist support.
+![License](https://img.shields.io/github/license/Debanjan-San/music-vc-bot) ![Node](https://img.shields.io/badge/node-%3E%3D22.18-brightgreen)
 
-> **Author:** Debanjan-San  
-> **License:** MIT  
-> **Note:** This entire project (code, patches, docs, website, and README) was written by AI.
+Single-account WhatsApp music bot. It links one WhatsApp number through a website pair code, stores the session in Postgres, and plays music inside WhatsApp group voice calls. Playlists, queue controls, an encrypted YouTube cookie, and Termux support are built in.
 
-## What it does
+> **Author:** Debanjan-San
+> **License:** MIT (see [LICENSE](LICENSE))
+> **Note:** This whole project was found and made by AI: the code, the patches, the website, and these docs.
 
-- Links **one WhatsApp account** through a website pair-code console
-- Stores the session in **Postgres** so redeploys don't require re-pairing
-- Encrypts session backups and the shared YouTube cookie at rest (AES-256-GCM)
-- Plays music in **WhatsApp group voice calls** via `@zapo-js/voip`
-- Supports **playlists** with per-playlist loop modes (`track` / `playlist`)
-- Runs one voice call at a time, bounded queues, history sync disabled
-- Works on **Termux / Android arm64** (no native WebRTC build needed)
-- Deploys on **Render**, **Railway**, or any Docker host
+## Features
+
+- Pair one WhatsApp number from the website with an 8 digit code. No login page, no admin token.
+- Music in group voice calls: the bot creates a silent voice chat in small groups, and joins an existing voice chat when you ring it.
+- Playlists stay together as containers. You can loop one song, loop the whole playlist, or shuffle only the playlist, and still add normal songs after it.
+- Interactive now playing list with buttons for pause, skip, stop, and loop.
+- Session in Postgres, so redeploys do not need re-pairing. Backups and the YouTube cookie are encrypted with AES-256-GCM.
+- History sync is off. Only live group messages are processed.
+- Runs on Termux / Android arm64 with no native WebRTC build (see the patch section below).
+- Built to host on **Railway** or **Render** with one small always-on container.
 
 ## Commands
 
-All commands are group-only (the bot ignores DMs).
+All commands are group only. The bot ignores direct messages. Default prefix is `.`.
 
-| Command | Description |
-|---------|-------------|
-| `.ping` | Check if the bot is alive |
-| `.menu` | List all commands grouped by category |
-| `.vcplay <song \| YouTube URL \| playlist URL>` | Play or queue a song in the group voice chat |
-| `.skip` | Skip the current track |
-| `.stop` | Stop playback, clear queue, leave call |
+| Command | What it does |
+| --- | --- |
+| `.ping` | Replies with latency, for example `Pong! 12ms` |
+| `.menu` | Lists all commands grouped by category |
+| `.vcplay <song, YouTube URL or playlist URL>` | Queue and play a song or a whole playlist in the voice chat |
+| `.skip` | Skip the current track (vote skip for normal members) |
+| `.stop` | Stop playback, clear the queue, leave the call |
 | `.pause` | Pause playback |
 | `.resume` | Resume playback |
-| `.togglepause` | Toggle pause/resume |
-| `.queue` | Show the group queue |
-| `.nowplaying` | Show current track and progress |
+| `.togglepause` | Switch between paused and playing |
+| `.queue [page]` | Show the group queue, 10 tracks per page |
+| `.nowplaying` | Show the current track and progress |
 | `.volume <10-200>` | Set playback volume |
-| `.loop <off\|track\|queue>` | Set repeat mode |
-| `.stoploop` | Turn off loop mode |
-| `.shuffle` | Shuffle the queue |
+| `.loop <off, track, queue>` | Set global loop mode |
+| `.stoploop` | Turn loop off |
+| `.shuffle` | Shuffle the upcoming queue |
 
-## Stack
+Playlist behavior worth knowing:
 
-- **Node 22.18+** with TypeScript (type stripping, no build step)
-- `zapo-js` + `@zapo-js/voip` — WhatsApp connection and voice calls
-- `@zapo-js/store-postgres` — cloud session storage in Postgres
-- `tubepull` + `yt-dlp` — YouTube search and audio download
-- `ffmpeg` — PCM decoding for voice-call playback
-- Zero-dependency `node:http` website for pairing and status
+- A playlist URL adds every track as one playlist, capped by the queue limit.
+- `.loop playlist` style behavior is handled per playlist inside the queue manager (`setPlaylistLoop`): loop the current track, loop the whole playlist, or play once.
+- Normal songs added after a playlist play after it. The queue is one ordered list, playlists are tagged groups inside it.
 
-## Termux / Android arm64
+## Quick start (local or Termux)
 
-This bot runs on Android/Termux without a native WebRTC build. Two patches make that possible:
+### 1. Get a database URL
 
-1. **`vendor/wrtc-werift`** — a pure-JS `@roamhq/wrtc` stand-in backed by werift
-2. **`patches/@zapo-js__voip@1.5.0.patch`** — adds `lightweight: '1'` to the group-call offer stanza
+You need one Postgres database. Free options: Neon (recommended), Supabase, Railway Postgres, or Render Postgres. The full click-by-click guide is in [docs/DEPLOY.md](docs/DEPLOY.md#getting-a-free-cloud-postgres).
 
-### Install on Termux
+With docker compose on your own machine you also get a local Postgres:
+
+```bash
+docker compose up postgres
+# DATABASE_URL=postgres://music:music@localhost:5432/music_vc
+```
+
+### 2. Create your env file
+
+```bash
+cp .env.example .env
+```
+
+Set at least these two values in `.env`:
+
+```bash
+DATABASE_URL=postgresql://user:pass@host:5432/dbname?sslmode=require
+SESSION_ENCRYPTION_KEYS=k1:REPLACE_WITH_A_32_BYTE_BASE64_KEY
+```
+
+Generate the encryption key with:
+
+```bash
+node -e "console.log('k1:' + require('crypto').randomBytes(32).toString('base64'))"
+```
+
+Keep that key safe. Without it the session backup and the YouTube cookie cannot be decrypted.
+
+### 3. Install and migrate
+
+```bash
+pnpm install
+pnpm db:migrate
+pnpm dev
+```
+
+### 4. Pair the bot
+
+1. Open `http://localhost:3000`.
+2. Pick the country, type the WhatsApp number without the country code, and submit. The code renews automatically, there is no button to press for a new code.
+3. On the bot phone: **WhatsApp, Linked devices, Link a device, Link with phone number instead**, then enter the code.
+4. The badge on the page switches to `connected`.
+
+### 5. Play music
+
+1. Add the bot number to a WhatsApp group.
+2. Small groups (10 members or fewer): send `.vcplay <song>`. The bot creates the voice chat.
+3. Existing voice chat, or a bigger group: start the voice chat yourself, ring the bot, then send `.vcplay <song>`. The bot joins and streams into it.
+
+## Host it: Railway or Render
+
+The bot needs **one always-on process** with a WebSocket and WebRTC. Do not use a sleeping free web service: every spin-down drops the WhatsApp session. Run exactly **one instance**. Two instances fight over the same session (the lease stops the second one, and the loser exits).
+
+Both platforms build the same `Dockerfile`, which installs `ffmpeg`, applies the VoIP patch, and links the werift shim. Full details, env table, and troubleshooting: [docs/DEPLOY.md](docs/DEPLOY.md).
+
+### Option A: Railway
+
+Railway is the smoothest option. It reads `railway.json` in this repo.
+
+1. Go to [railway.com](https://railway.com), sign in, and create a new project from this GitHub repository (`Debanjan-San/music-vc-bot`).
+2. In the same project, add a **Postgres** service.
+3. On the bot service, open **Variables** and set:
+
+   | Variable | Value |
+   | --- | --- |
+   | `DATABASE_URL` | Reference the Postgres service: `${{Postgres.DATABASE_URL}}`, or paste the public URL |
+   | `DATABASE_SSL` | `false` for the internal Railway URL, `true` for the public proxy URL |
+   | `SESSION_ENCRYPTION_KEYS` | `k1:<your generated key>` |
+   | `APP_MODE` | `all` |
+   | `MUSIC_CHAT_AUDIO_FALLBACK` | `false` (voice call only, no audio files in chat) |
+
+   Do **not** set `PORT`. Railway injects it.
+4. Set the replica count to **1**.
+5. Run the migration once: open the bot service shell (or run `railway run pnpm db:migrate` from the CLI) so the tables exist.
+6. Deploy. Railway uses the health check `/healthz` and restarts the container on failure.
+7. Open the Railway domain for the bot service and pair as in step 4 above.
+
+### Option B: Render
+
+Render reads `render.yaml` in this repo (Blueprint). Use the **Starter** plan or higher: the free plan sleeps and kills the WhatsApp session.
+
+1. Push this repo to GitHub (already done for `Debanjan-San/music-vc-bot`).
+2. Go to [render.com](https://render.com), choose **New, Blueprint**, and select this repository. Render reads `render.yaml` and creates the web service.
+3. When prompted, fill in the secret values:
+   - `DATABASE_URL`: internal URL of a Render Postgres in the **same region**, or the pooled URL from Neon/Supabase.
+   - `SESSION_ENCRYPTION_KEYS`: your generated `k1:...` key.
+4. Deploy. Health check path is `/healthz`.
+   Do **not** set `PORT`. Render injects it.
+5. Run the migration once from the Render shell (service page, **Shell**) with `pnpm db:migrate`, or locally with the external database URL.
+6. Open the `onrender.com` URL and pair as in step 4 above.
+
+> Warning: the owner console has no login. Anyone with the URL can read the pair code and reset the session. Keep the URL private, or put it behind Cloudflare Access or a VPN. See [docs/DEPLOY.md](docs/DEPLOY.md).
+
+### Option C: Docker Compose (own server)
+
+```bash
+cp .env.example .env
+# edit .env: DATABASE_URL can stay local, docker-compose.yml overrides it to the bundled Postgres
+docker compose up --build
+pnpm db:migrate
+```
+
+## How the Termux patch works
+
+Termux on Android has no prebuilt `@roamhq/wrtc` binary, so the normal voice stack fails there. Two local changes fix it, and they are committed in this repo:
+
+1. **`vendor/wrtc-werift/`**: a package named `@roamhq/wrtc` whose implementation is [werift](https://www.npmjs.com/package/werift), a pure TypeScript WebRTC stack. `package.json` links it with `"@roamhq/wrtc": "link:vendor/wrtc-werift"`, so `@zapo-js/voip` imports a standard `RTCPeerConnection` with zero native builds.
+2. **`patches/@zapo-js__voip@1.5.0.patch`**: adds `lightweight: '1'` to the group call offer stanza. pnpm applies it on install through `patchedDependencies` in `pnpm-workspace.yaml`. The group call offer then works in constrained setups instead of being refused.
+
+Keep `pnpm-workspace.yaml`, `patches/`, and `vendor/` in the repo. The `Dockerfile` copies all three before `pnpm install`, so Railway and Render get the patched build too. Deleting any of them breaks voice calls.
+
+On Termux:
 
 ```bash
 pkg install nodejs-lts ffmpeg yt-dlp git
 git clone https://github.com/Debanjan-San/music-vc-bot.git
 cd music-vc-bot
 cp .env.example .env
-# edit .env with your DATABASE_URL, SESSION_ENCRYPTION_KEYS, ADMIN_TOKEN
 pnpm install
 pnpm db:migrate
 pnpm dev
 ```
 
-`ffmpeg-static` may fail to build on arm64 — that's expected and harmless; the bot uses Termux's system ffmpeg.
-
-## Deployment
-
-### Render
-
-1. Push the repo to GitHub
-2. Create a **Web Service** from the GitHub repo
-3. Set environment variables: `DATABASE_URL`, `SESSION_ENCRYPTION_KEYS`, `ADMIN_TOKEN`, `PUBLIC_BASE_URL`
-4. Health check path: `/healthz`
-5. Use the **Starter** plan (free plan sleeps and drops the WhatsApp session)
-
-### Railway
-
-1. Create a project from the GitHub repo
-2. Add a **Postgres** plugin or use an external database
-3. Set environment variables: `DATABASE_URL`, `SESSION_ENCRYPTION_KEYS`, `ADMIN_TOKEN`, `PUBLIC_BASE_URL`
-4. Health check path: `/healthz`
-
-### Docker Compose (local)
-
-```bash
-cp .env.example .env
-docker compose up --build
-```
-
-### Local development
-
-```bash
-cp .env.example .env
-# edit .env
-pnpm install
-pnpm db:migrate
-pnpm dev          # website on http://localhost:3000
-```
-
-## Environment variables
-
-| Variable | Required | Default | Notes |
-|----------|----------|---------|-------|
-| `DATABASE_URL` | yes | none | Postgres URL (Neon, Supabase, Railway, Render) |
-| `DATABASE_SSL` | no | `false` | `true` for hosted Postgres |
-| `SESSION_ENCRYPTION_KEYS` | yes | none | `k1:<base64 32 bytes>[,k2:...]` |
-| `SESSION_ENCRYPTION_PRIMARY_KEY_ID` | no | `k1` | Which key seals new envelopes |
-| `ADMIN_TOKEN` | yes | none | Protects pairing/cookie pages |
-| `BOT_NUMBER` | no | none | International format, digits only |
-| `COMMAND_PREFIX` | no | `.` | 1-3 characters |
-| `APP_MODE` | no | `all` | `all`, `bot` or `web` |
-| `PUBLIC_BASE_URL` | no | `http://localhost:3000` | HTTPS sets Secure flag on admin cookie |
-| `MAX_QUEUE_TRACKS` | no | `25` | Per chat |
-| `MAX_TRACK_SECONDS` | no | `600` | Per track |
-| `VOIP_MAX_CONCURRENT_CALLS` | no | `1` | Keep at 1 on low-end hosts |
-| `LOG_LEVEL` | no | `info` | `debug`, `info`, `warn`, `error`, `silent` |
-
-Generate keys:
-
-```bash
-node -e "console.log('k1:' + require('crypto').randomBytes(32).toString('base64'))"
-node -e "console.log(require('crypto').randomBytes(24).toString('base64url'))"
-```
+The optional `ffmpeg-static` dependency may fail to build on arm64. That is expected and harmless: the bot uses the system ffmpeg from Termux.
 
 ## Website
 
-The owner console is at `http://<host>:3000`:
+| Page | Purpose |
+| --- | --- |
+| `/` | Pairing: country search, number input, code tiles with copy, cancel, reset session |
+| `/cookie` | Upload or paste the shared YouTube `cookies.txt` |
+| `/status` | Live connected or disconnected badge |
+| `/healthz` | Health check for Railway and Render |
 
-- **`/`** — Pair the bot (country selector, number input, pair code tiles, copy button)
-- **`/cookie`** — Upload or paste a YouTube `cookies.txt` (encrypted before storage)
-- **`/status`** — Live bot connection status
+## Environment variables
 
-No login/admin token by default — keep the URL private.
+Only two are required in production: `DATABASE_URL` and `SESSION_ENCRYPTION_KEYS`. Everything else has a default. The full table with where to get each value is in [docs/DEPLOY.md](docs/DEPLOY.md#environment-variables-what-each-one-is-and-where-to-get-it).
 
-## Architecture
+| Variable | Default | Notes |
+| --- | --- | --- |
+| `DATABASE_URL` | none | Postgres URL. Without it the bot uses in-memory storage (dev only). |
+| `DATABASE_SSL` | `false` | `true` for hosted Postgres (Neon, Supabase, Render). |
+| `SESSION_ENCRYPTION_KEYS` | none | `k1:<base64 32 bytes>[,k2:...]`, seals the session backup and YouTube cookie. |
+| `COMMAND_PREFIX` | `.` | 1 to 3 characters. |
+| `APP_MODE` | `all` | `all` (bot + website), `bot`, or `web`. |
+| `MUSIC_CHAT_AUDIO_FALLBACK` | `true` | Set `false` to never send audio files to chat. |
+| `VOIP_MAX_CONCURRENT_CALLS` | `1` | Keep at 1 on small hosts. |
+| `MAX_QUEUE_TRACKS` | `25` | Per group. |
+| `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error`, `silent`. |
 
-```
-owner browser --> website (pairing / cookie / status)
-                      |
-                      v
-              PostgreSQL (settings, pairing, backups, lease)
-                      ^
-                      |
-              bot worker (single instance)
-              <--- WhatsApp WebSocket --- zapo-js + @zapo-js/voip
-              <--- voice call --- WebRTC (werift on Termux)
-                      |
-                      v
-                 YouTube (tubepull / yt-dlp)
-```
+`PORT` is injected by Railway and Render. Never set it there.
 
-Key design decisions:
+## Docs
 
-- **One worker only** — Postgres advisory lock + lease row prevents two instances from fighting over the WhatsApp session
-- **No history sync** — `history: { enabled: false }` keeps RAM flat on low-end hosts
-- **Encrypted at rest** — Session backups and YouTube cookie are sealed with AES-256-GCM; plaintext never reaches logs or the website
-- **Pair-code cooldown** — 60s between requests, exponential backoff on WhatsApp 429s
-- **Flat queue with playlist containers** — Playlists are tagged with `playlistId`; loop mode (`track`/`playlist`) applies per-playlist; non-playlist tracks interleave naturally
+| Doc | Read it for |
+| --- | --- |
+| [docs/DEPLOY.md](docs/DEPLOY.md) | Railway and Render hosting, free Postgres setup, every env var, first-run checklist, troubleshooting |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Pairing flow, session storage and encryption, music pipeline, security model, resource budget |
+| [docs/ROADMAP.md](docs/ROADMAP.md) | What is done and what is next |
+| [src/adapters/zapo/README.md](src/adapters/zapo/README.md) | How the zapo adapter is wired (no history sync, events, VoIP) |
 
 ## Project structure
 
 ```
 src/
-  index.ts                 # entrypoint, APP_MODE wiring
-  config.ts                # env parsing and validation
-  core/
-    crypto/envelope.ts     # AES-256-GCM envelope + key rotation
-    pairing/               # pair-code state machine + broker
-    session/               # lease/fencing + encrypted backups
-  features/music/          # music engine (player, queue manager)
-  commands/                # all commands (registry + music commands)
+  index.ts                  entrypoint, APP_MODE wiring
+  config.ts                 env parsing and validation
+  commands/                 all WhatsApp commands
+    registry.ts             command registry and context types
+    compat.ts               bridge from the zylis music engine
+    general.ts              ping and menu
+    music/                  the 12 music commands
+  features/music/           music engine: player service and queue manager
+  features/download/        YouTube search, playlist listing, downloads, cookie file
   adapters/
-    zapo/                  # WhatsApp adapter + MusicClient facade
-    voip/                  # VoIP port
-    youtube/               # tubepull resolver
-    memory/                # in-memory repositories (dev/tests)
-    postgres/              # SQL repositories + migration runner
-  web/                     # pairing website (no login)
-  ports/                   # repository, WhatsApp, VoIP interfaces
-  shared/                  # clock, logger, crypto, phone, message
-migrations/                # SQL schema
-patches/                   # @zapo-js/voip patch
-vendor/wrtc-werift/        # werift stand-in for @roamhq/wrtc (Termux)
-tests/                     # node:test suites
+    zapo/                   live WhatsApp adapter, history sync off
+    postgres/               SQL repositories and migration runner
+    memory/                 in-memory repositories for tests and dev
+    youtube/                resolver used by the simple play path
+  core/                     crypto envelope, pairing machine, leases, queues
+  bot/                      worker, dispatch, music sessions
+  web/                      pairing website (no login)
+  ports/                    repository, WhatsApp and VoIP interfaces
+  shared/                   clock, logger, phone, message formatting
+migrations/                 SQL schema (0001_init.sql)
+patches/                    @zapo-js/voip patch (lightweight group offer)
+vendor/wrtc-werift/         werift stand-in for @roamhq/wrtc (Termux)
+tests/                      node:test suites
 ```
 
 ## Testing
 
 ```bash
-pnpm test      # node --test (100 tests)
-pnpm typecheck # tsc --noEmit
+pnpm test        # node --test, 100 tests
+pnpm typecheck   # tsc --noEmit
 ```
 
 ## License
 
-MIT License
+MIT. See [LICENSE](LICENSE). Copyright (c) 2026 Debanjan-San.
 
-Copyright (c) 2026 Debanjan-San
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
----
-
-**Disclaimer:** This entire repository (source code, patches, documentation, website, and this README) was generated by AI. Use at your own risk. WhatsApp automation may violate WhatsApp's Terms of Service; use a secondary account and proceed responsibly.
+**Disclaimer:** This entire repository (code, patches, docs, website, and this README) was generated by AI. Use at your own risk. WhatsApp automation can violate WhatsApp's Terms of Service. Use a secondary number and proceed responsibly.
