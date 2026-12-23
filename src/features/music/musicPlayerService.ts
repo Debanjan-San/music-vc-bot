@@ -731,38 +731,59 @@ async function sendNowPlayingCard(
 ): Promise<void> {
   const modeLabel =
     state.mode === 'voip' ? '🎙️ Group Voice Call (Zapo VoIP)' : '🔊 Group Chat Audio';
-  const text =
-    `Now Playing\nTrack: ${track.title}\nChannel: ${track.author}\nDuration: ${track.durationSec ? formatDuration(track.durationSec) : 'Live / Auto'}\nRequested By: ${track.requestedBy}\nMode: ${modeLabel}\nQueue: ${state.queue.length} upcoming • Vol ${state.volume}% • Loop ${state.loopMode}`;
+  const isRadio = track.source === 'radio';
+  const text = isRadio
+    ? `Now Playing\nStation: ${track.title}\nChannel: ${track.author}\nDuration: Live\nRequested By: ${track.requestedBy}\nMode: ${modeLabel}\nQueue: ${state.queue.length} upcoming • Vol ${state.volume}%`
+    : `Now Playing\nTrack: ${track.title}\nChannel: ${track.author}\nDuration: ${track.durationSec ? formatDuration(track.durationSec) : 'Live / Auto'}\nRequested By: ${track.requestedBy}\nMode: ${modeLabel}\nQueue: ${state.queue.length} upcoming • Vol ${state.volume}% • Loop ${state.loopMode}`;
 
-  await client
-    .send(state.groupJid)
-    .list({
-      title: '🎧 Music player',
-      text,
-      footer: `Vol ${state.volume}% · Loop: ${state.loopMode} · Queue: ${state.queue.length}`,
-      buttonText: '🎛️ Controls',
-      sections: [
+  const sections = [
+    {
+      title: 'Playback Controls',
+      rows: [
         {
-          title: 'Playback Controls',
-          rows: [
-            {
-              id: 'cmd:togglepause',
-              title: state.isPaused ? '▶️ Resume / Play' : '⏸️ Pause / Play',
-              description: 'Toggle pause or resume playback',
-            },
-            {
-              id: 'cmd:skip',
-              title: '⏭️ Skip Track',
-              description: 'Skip (or vote-skip) the current song',
-            },
-            {
-              id: 'cmd:stop',
-              title: '⏹️ Stop & Leave',
-              description: 'Stop music, clear queue, and leave call',
-            },
-          ],
+          id: 'cmd:togglepause',
+          title: state.isPaused
+            ? isRadio
+              ? '▶️ Resume Radio'
+              : '▶️ Resume / Play'
+            : isRadio
+              ? '⏸️ Pause Radio'
+              : '⏸️ Pause / Play',
+          description: isRadio ? 'Pause or resume the live station' : 'Toggle pause or resume playback',
         },
         {
+          id: 'cmd:skip',
+          title: isRadio ? '⏭️ Skip Station' : '⏭️ Skip Track',
+          description: isRadio
+            ? 'Skip (or vote-skip) the current station'
+            : 'Skip (or vote-skip) the current song',
+        },
+        {
+          id: 'cmd:stop',
+          title: '⏹️ Stop & Leave',
+          description: isRadio
+            ? 'Stop radio, clear queue, and leave call'
+            : 'Stop music, clear queue, and leave call',
+        },
+      ],
+    },
+    isRadio
+      ? {
+          title: 'Radio Controls',
+          rows: [
+            {
+              id: 'cmd:radio',
+              title: '📻 Change Station',
+              description: 'Browse countries and stations',
+            },
+            {
+              id: 'cmd:queue',
+              title: '🎵 View Queue',
+              description: 'See what is queued after the station',
+            },
+          ],
+        }
+      : {
           title: 'Loop Controls',
           rows: [
             {
@@ -782,7 +803,18 @@ async function sendNowPlayingCard(
             },
           ],
         },
-      ],
+  ];
+
+  await client
+    .send(state.groupJid)
+    .list({
+      title: isRadio ? '📻 Radio player' : '🎧 Music player',
+      text,
+      footer: isRadio
+        ? `Vol ${state.volume}% · Queue: ${state.queue.length}`
+        : `Vol ${state.volume}% · Loop: ${state.loopMode} · Queue: ${state.queue.length}`,
+      buttonText: '🎛️ Controls',
+      sections,
     })
     .then(undefined, () => null);
 }
@@ -836,7 +868,7 @@ async function runGroupLoop(client: ZapoClientAdapter, state: GroupMusicState): 
 
   try {
     while (!state.stopRequested) {
-      const next = musicQueueManager.advance(state);
+      const next = musicQueueManager.advance(state, { skipped: state.skipRequested });
       if (!next) break;
 
       state.startedAtMs = Date.now();

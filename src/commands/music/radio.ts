@@ -9,6 +9,7 @@ import {
 import type { RadioStation } from '../../features/radio/stations.ts';
 
 export interface RadioDirectory {
+  searchCountries(name: string): Promise<readonly { name: string; stationCount: number }[]>;
   getCountries(page: number, pageSize?: number): Promise<readonly { name: string; stationCount: number }[]>;
   getStates(country: string, page: number, pageSize?: number): Promise<readonly { name: string; stationCount: number }[]>;
   searchStations(query: {
@@ -189,8 +190,8 @@ export function createRadioCommand(
       name: 'radio',
       aliases: ['fm'],
       description: 'Browse and play live radio by country, city, or search',
-      usage: '[country | search <query>]',
-      examples: ['India', 'search lofi', 'https://stream.example.com/live'],
+      usage: '[country | country city | search <query>]',
+      examples: ['India', 'India Chennai', 'search lofi'],
       category: 'music',
       cooldown: 3,
     },
@@ -234,8 +235,39 @@ export function createRadioCommand(
         } else if (sub === 'play') {
           await playStation(ctx, args[1] ?? '', Number.parseInt(args[2] ?? '-1', 10));
         } else {
-          // Bare text: treat as a station name search.
-          await showStations(ctx, { name: ctx.raw.trim() }, 1, `Results for "${ctx.raw.trim()}"`);
+          // Typed search: "<country>", "<country> <city>", else station name.
+          const rawText = ctx.raw.trim();
+          const words = rawText.split(/\s+/).filter(Boolean);
+          const exactCountry = async (text: string) => {
+            const hits = await directory.searchCountries(text).catch(() => []);
+            return hits.find((c) => c.name.toLowerCase() === text.toLowerCase());
+          };
+
+          const whole = words.length > 0 ? await exactCountry(rawText) : undefined;
+          if (whole) {
+            await showCountry(ctx, whole.name, 1);
+            return;
+          }
+
+          let matchedByPlace = false;
+          for (let i = words.length - 1; i >= 1; i -= 1) {
+            const countryPart = words.slice(0, i).join(' ');
+            const statePart = words.slice(i).join(' ');
+            const hit = await exactCountry(countryPart);
+            if (hit) {
+              await showStations(
+                ctx,
+                { country: hit.name, state: statePart },
+                1,
+                `${statePart}, ${hit.name}`
+              );
+              matchedByPlace = true;
+              break;
+            }
+          }
+          if (!matchedByPlace) {
+            await showStations(ctx, { name: rawText }, 1, `Results for "${rawText}"`);
+          }
         }
       } catch (error) {
         console.warn(`[radio] browse failed: ${error instanceof Error ? error.message : String(error)}`);

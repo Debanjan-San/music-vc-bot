@@ -166,6 +166,14 @@ function fakeMusicClient(captured: CapturedList[]): MusicClient {
 }
 
 const fakeDirectory: RadioDirectory = {
+  async searchCountries(name: string) {
+    const known = [
+      { name: 'India', stationCount: 500 },
+      { name: 'Netherlands', stationCount: 300 },
+      { name: 'United States', stationCount: 12000 },
+    ];
+    return known.filter((c) => c.name.toLowerCase().includes(name.toLowerCase()));
+  },
   async getCountries() {
     return [
       { name: 'India', stationCount: 500 },
@@ -255,11 +263,123 @@ test('radio browse flow: countries, city, stations, then play enqueues the strea
     assert.equal(queued.url, station1.url);
     assert.equal(queued.durationSec, 0);
     assert.match(replies.join('\n'), /Radio Mirchi 98\.3 FM/);
+
+    // The group loop sends a radio-specific player card: no loop buttons.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const radioCard = [...captured]
+      .reverse()
+      .find((entry) => entry.payload.title === '📻 Radio player');
+    assert.ok(radioCard, 'radio player card was sent');
+    const rowIds = (radioCard.payload.sections ?? []).flatMap((section) =>
+      (section.rows ?? []).map((row) => row.id ?? '')
+    );
+    assert.equal(rowIds.some((id) => id.includes('loop')), false);
+    assert.ok(rowIds.includes('cmd:radio'));
+    assert.ok(rowIds.includes('cmd:togglepause'));
   } finally {
     await MusicPlayerService.stop(client, groupJid).catch(() => false);
     musicQueueManager.get(groupJid) &&
       musicQueueManager.resetPlayback(musicQueueManager.get(groupJid)!);
   }
+});
+
+test('typed .radio <country> opens that country city list', async () => {
+  const groupJid = `radio-country-${Date.now()}@g.us`;
+  const captured: CapturedList[] = [];
+  const replies: string[] = [];
+  const client = fakeMusicClient(captured);
+  const cache = new StationSelectionCache();
+
+  await runRadio('.radio India', client, cache, replies, groupJid);
+  const list = captured[captured.length - 1]?.payload;
+  assert.ok(list);
+  assert.match(list.text ?? '', /India: pick a city/);
+  const rows = list.sections?.[0]?.rows ?? [];
+  assert.ok(rows.some((row) => row.title === 'Maharashtra'));
+});
+
+test('typed .radio <country> <city> lists stations for that place', async () => {
+  const groupJid = `radio-city-${Date.now()}@g.us`;
+  const captured: CapturedList[] = [];
+  const replies: string[] = [];
+  const client = fakeMusicClient(captured);
+  const cache = new StationSelectionCache();
+
+  await runRadio('.radio India Maharashtra', client, cache, replies, groupJid);
+  const list = captured[captured.length - 1]?.payload;
+  assert.ok(list);
+  assert.match(list.text ?? '', /Maharashtra, India/);
+  const rows = list.sections?.[0]?.rows ?? [];
+  assert.equal(rows[0]?.title, 'Radio Mirchi 98.3 FM');
+});
+
+test('typed multi-word country still resolves (United States)', async () => {
+  const groupJid = `radio-us-${Date.now()}@g.us`;
+  const captured: CapturedList[] = [];
+  const replies: string[] = [];
+  const client = fakeMusicClient(captured);
+  const cache = new StationSelectionCache();
+
+  await runRadio('.radio United States', client, cache, replies, groupJid);
+  const list = captured[captured.length - 1]?.payload;
+  assert.ok(list);
+  // getStates stub returns [] for non-India, so we land on the country page text.
+  assert.match(list.text ?? '', /United States: pick a city/);
+});
+
+test('global loop=track repeats a mid-queue radio station until skipped', () => {
+  const groupJid = `radio-loop-${Date.now()}@g.us`;
+  const mq = musicQueueManager;
+  mq.enqueuePlaylist(groupJid, 'Mixed', [
+    {
+      id: 'p1',
+      title: 'Playlist Song 1',
+      author: 'YouTube',
+      url: 'https://youtu.be/p1',
+      durationSec: 60,
+      requestedBy: 'u',
+      requestedByPhone: '111',
+    },
+  ]);
+  mq.enqueue(
+    groupJid,
+    {
+      id: 'radio-1',
+      title: station1.name,
+      author: 'Radio',
+      url: station1.url,
+      durationSec: 0,
+      requestedBy: 'u',
+      requestedByPhone: '111',
+      source: 'radio',
+    },
+    true
+  );
+
+  const s = mq.get(groupJid)!;
+  mq.setLoopMode(groupJid, 'track');
+
+  const first = mq.advance(s);
+  assert.ok(first);
+  assert.equal(first.id, 'p1');
+
+  // Not skipped: repeats the same track even mid-queue.
+  const repeat = mq.advance(s);
+  assert.ok(repeat);
+  assert.equal(repeat.id, 'p1');
+
+  // Skipped: moves on to the radio station and keeps it there.
+  const station = mq.advance(s, { skipped: true });
+  assert.ok(station);
+  assert.equal(station.id, 'radio-1');
+  assert.equal(station.source, 'radio');
+
+  const stationAgain = mq.advance(s, { skipped: false });
+  assert.ok(stationAgain);
+  assert.equal(stationAgain.id, 'radio-1');
+
+  const afterSkip = mq.advance(s, { skipped: true });
+  assert.equal(afterSkip, null, 'skipping the last item ends playback even in track loop');
 });
 
 test('radio search by name lists matching stations', async () => {

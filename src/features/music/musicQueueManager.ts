@@ -336,7 +336,8 @@ class MusicQueueManager {
    * Returns the next track to play, or null if the queue is exhausted.
    * Callers should handle loop='queue' wrapping themselves if desired.
    */
-  advance(state: GroupMusicState): MusicTrack | null {
+  advance(state: GroupMusicState, opts?: { skipped?: boolean }): MusicTrack | null {
+    const skipped = opts?.skipped === true;
     if (state.queue.length === 0) return null;
     const current = state.current;
     if (!current) {
@@ -360,7 +361,7 @@ class MusicQueueManager {
     const currentPlaylistId = current.playlistId ?? null;
 
     // If current track belongs to a playlist with loop='track', repeat it
-    if (currentPlaylistId) {
+    if (currentPlaylistId && !skipped) {
       const pl = state.playlists.get(currentPlaylistId);
       if (pl && pl.loopMode === 'track') {
         state.lastActivityAt = Date.now();
@@ -391,6 +392,12 @@ class MusicQueueManager {
       }
     }
 
+    // Global loop='track' repeats the current item (song or station).
+    if (state.loopMode === 'track' && !skipped) {
+      state.lastActivityAt = Date.now();
+      return current;
+    }
+
     // Regular advance: move to the next track in the queue
     const nextIndex = currentIndex + 1;
     if (nextIndex < state.queue.length) {
@@ -410,11 +417,6 @@ class MusicQueueManager {
       state.lastActivityAt = Date.now();
       return first;
     }
-    if (state.loopMode === 'track' && current) {
-      state.lastActivityAt = Date.now();
-      return current;
-    }
-
     state.current = null;
     state.currentPlaylistId = null;
     return null;

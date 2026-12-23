@@ -128,6 +128,20 @@ export class RadioBrowserClient {
       .filter((country) => country.name.length > 0);
   }
 
+  /** Countries whose name matches the text (for typed `.radio <country>` search). */
+  async searchCountries(name: string): Promise<RadioCountry[]> {
+    const data = await this.#getJson(
+      `/json/countries?name=${encodeURIComponent(name)}&order=stationcount&reverse=true&hidebroken=true&limit=20`
+    );
+    if (!Array.isArray(data)) return [];
+    return data
+      .map((row) => {
+        const record = row as Record<string, unknown>;
+        return { name: asText(record['name']), stationCount: asNumber(record['stationcount']) };
+      })
+      .filter((country) => country.name.length > 0);
+  }
+
   async getStates(country: string, page: number, pageSize = 20): Promise<RadioState[]> {
     // The upstream /states endpoint ignores the country filter (it returns
     // the global top states), so aggregate states from a stations sample

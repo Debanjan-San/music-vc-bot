@@ -13,6 +13,7 @@ Single-account WhatsApp music bot. It links one WhatsApp number through a websit
 - Pair one WhatsApp number from the website with an 8 digit code. No login page, no admin token.
 - Music in group voice calls: the bot creates a silent voice chat in small groups, and joins an existing voice chat when you ring it.
 - Playlists stay together as containers. You can loop one song, loop the whole playlist, or shuffle only the playlist, and still add normal songs after it.
+- Live radio from the free Radio Browser directory (about 40k stations): browse by country and city with list buttons, search by station name, or type `.radio <country>` / `.radio <country> <city>` directly. Stations play in the same queue as songs, with automatic reconnect.
 - Interactive now playing list with buttons for pause, skip, stop, and loop.
 - Session in Postgres, so redeploys do not need re-pairing. The YouTube cookie is encrypted with AES-256-GCM.
 - History sync is off. Only live group messages are processed.
@@ -28,6 +29,7 @@ All commands are group only. The bot ignores direct messages. Default prefix is 
 | `.ping` | Replies with latency, for example `Pong! 12ms` |
 | `.menu` | Lists all commands grouped by category |
 | `.vcplay <song, YouTube URL or playlist URL>` | Queue and play a song or a whole playlist in the voice chat |
+| `.radio [country \| country city \| search <query>]` | Browse live radio by country/city or search stations, then play one in the voice chat |
 | `.skip` | Skip the current track (vote skip for normal members) |
 | `.stop` | Stop playback, clear the queue, leave the call |
 | `.pause` | Pause playback |
@@ -39,6 +41,12 @@ All commands are group only. The bot ignores direct messages. Default prefix is 
 | `.loop <off, track, queue>` | Set global loop mode |
 | `.stoploop` | Turn loop off |
 | `.shuffle` | Shuffle the upcoming queue |
+
+Radio behavior worth knowing:
+
+- `.radio` opens a country list. Tap a country, then a city or region, then a station. Typing works too: `.radio India`, `.radio India Maharashtra`, or `.radio search lofi`.
+- A station never ends on its own. It plays until someone skips it, stops playback, or the stream dies and fails 5 reconnects. Items queued after a station play after it is skipped.
+- The now playing card for radio shows radio buttons (Change Station, View Queue) instead of loop buttons.
 
 Playlist behavior worth knowing:
 
