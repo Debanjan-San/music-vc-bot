@@ -17,6 +17,7 @@ import {
   type GroupMusicState,
   type MusicTrack,
 } from './musicQueueManager.ts';
+import type { RadioStation } from '../radio/stations.ts';
 
 const VOIP_SAMPLE_RATE = 16_000;
 const VOIP_CHUNK_SAMPLES = 320; // 20ms @ 16kHz
@@ -787,6 +788,8 @@ async function sendNowPlayingCard(
 }
 
 async function acquireAudio(state: GroupMusicState, track: MusicTrack): Promise<string> {
+  // Radio stations are live streams: hand the URL straight to ffmpeg.
+  if (track.source === 'radio') return track.url;
   if (state.cachedAudio && state.cachedAudio.trackId === track.id) {
     const fp = state.cachedAudio.filePath;
     if (fs.existsSync(fp)) return fp;
@@ -812,6 +815,7 @@ function maybePrefetchNext(state: GroupMusicState, currentTrack: MusicTrack): vo
   if (nextIndex >= state.queue.length) return;
 
   const upcoming = state.queue[nextIndex]!;
+  if (upcoming.source === 'radio') return;
   if (state.prefetched && state.prefetched.trackId === upcoming.id) return;
 
   if (state.prefetched) {
@@ -883,7 +887,17 @@ async function runGroupLoop(client: ZapoClientAdapter, state: GroupMusicState): 
         } else if (callId) {
           state.mode = 'voip';
           await sendNowPlayingCard(client, state, next);
-          await streamTrackViaVoip(client, state, audioFile, callId);
+          if (next.source === 'radio') {
+            // Live streams drop: reconnect a few times before moving on.
+            for (let attempt = 1; attempt <= 5; attempt += 1) {
+              await streamTrackViaVoip(client, state, audioFile, callId);
+              if (state.skipRequested || state.stopRequested || state.callIds.size === 0) break;
+              console.warn(`[music] radio stream ended, reconnect ${attempt}/5 for ${state.groupJid}`);
+              await new Promise((r) => setTimeout(r, 2_000));
+            }
+          } else {
+            await streamTrackViaVoip(client, state, audioFile, callId);
+          }
         } else if (!state.skipRequested && !state.stopRequested) {
           state.mode = 'chat';
           if (process.env.MUSIC_CHAT_AUDIO_FALLBACK === 'false') {
@@ -907,7 +921,7 @@ async function runGroupLoop(client: ZapoClientAdapter, state: GroupMusicState): 
           .text(`❌ Failed to play *${next.title}*: ${msg}`)
           .then(undefined, () => null);
       } finally {
-        if (audioFile) {
+        if (audioFile && next.source !== 'radio') {
           if (!state.stopRequested && !state.skipRequested && state.loopMode === 'track') {
             state.cachedAudio = { trackId: next.id, filePath: audioFile };
           } else {
@@ -1095,6 +1109,59 @@ export class MusicPlayerService {
       void runGroupLoop(params.client, state);
     }
     return { track: tracks[0]!, position, startedNow, queuedCount };
+  }
+
+  /**
+   * Queues a live radio station. Same queue and call lifecycle as songs:
+   * the ffmpeg step reads the stream URL directly, and a dropped stream
+   * reconnects in the group loop instead of advancing.
+   */
+  static async enqueueRadio(params: {
+    client: ZapoClientAdapter;
+    groupJid: string;
+    station: RadioStation;
+    requestedBy: string;
+    requestedByPhone: string;
+    isPrivileged: boolean;
+  }): Promise<
+    | { track: MusicTrack; position: number; startedNow: boolean; joinHint?: boolean }
+    | { error: string }
+  > {
+    const state = musicQueueManager.getOrCreate(params.groupJid);
+    if (state.djOnly && !params.isPrivileged) {
+      return { error: 'DJ-only mode is enabled in this group. Only admins can add tracks.' };
+    }
+
+    const meta = await params.client.group.cachedMetadata(params.groupJid).catch(() => null);
+    const groupSize = meta?.participants.length ?? 0;
+    const inCall = state.callIds.size > 0;
+    const joinHint = !inCall && groupSize > VOICE_CHAT_SELF_START_MAX;
+
+    const place = [params.station.state, params.station.country].filter(Boolean).join(', ');
+    const track: MusicTrack = makeTrack({
+      url: params.station.url,
+      title: params.station.name,
+      author: place ? `Radio · ${place}` : 'Radio',
+      durationSec: 0,
+      requestedBy: params.requestedBy,
+      requestedByPhone: params.requestedByPhone,
+    });
+    const radioTrack: MusicTrack = { ...track, source: 'radio' };
+
+    const res = musicQueueManager.enqueue(params.groupJid, radioTrack, params.isPrivileged);
+    if (!res.ok) return { error: res.reason };
+
+    if (joinHint) {
+      markAwaitingJoin(params.groupJid);
+      return { track: radioTrack, position: res.position, startedNow: false, joinHint: true };
+    }
+
+    const startedNow = !state.isPlaying;
+    if (startedNow) {
+      state.stopRequested = false;
+      void runGroupLoop(params.client, state);
+    }
+    return { track: radioTrack, position: res.position, startedNow };
   }
 
   static skip(groupJid: string): boolean {

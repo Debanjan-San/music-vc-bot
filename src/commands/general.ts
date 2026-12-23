@@ -33,7 +33,7 @@ export function menuCommand(getCommands: () => readonly BotCommand[]) {
       const musicCommands: BotCommand[] = [];
       const generalCommands: BotCommand[] = [];
       for (const command of commands) {
-        if (command.name.startsWith('vc') || ['play', 'skip', 'stop', 'pause', 'resume', 'volume', 'loop', 'shuffle', 'queue', 'nowplaying', 'togglepause', 'stoploop'].includes(command.name)) {
+        if (command.name.startsWith('vc') || ['play', 'skip', 'stop', 'pause', 'resume', 'volume', 'loop', 'shuffle', 'queue', 'nowplaying', 'togglepause', 'stoploop', 'radio'].includes(command.name)) {
           musicCommands.push(command);
         } else {
           generalCommands.push(command);

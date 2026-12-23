@@ -3,6 +3,7 @@ import { toBotCommand } from '../compat.ts';
 import type { MusicRuntime } from '../compat.ts';
 import loop from './loop.ts';
 import nowplaying from './nowplaying.ts';
+import radio from './radio.ts';
 import pause from './pause.ts';
 import play from './play.ts';
 import queue from './queue.ts';
@@ -27,6 +28,7 @@ export const musicCommandDefinitions = [
   loop,
   stoploop,
   shuffle,
+  radio,
 ] as const;
 
 export function registerMusicCommands(registry: CommandRegistry, runtime: MusicRuntime): void {

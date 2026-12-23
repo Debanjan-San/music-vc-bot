@@ -16,6 +16,8 @@ export interface MusicTrack {
   readonly thumbnailUrl?: string;
   /** Which playlist this track belongs to (undefined for standalone tracks). */
   readonly playlistId?: string;
+  /** Playback source. Radio tracks carry a raw stream URL and no duration. */
+  readonly source?: 'youtube' | 'radio';
 }
 
 export interface PlaylistInfo {
