@@ -1,4 +1,3 @@
-import { formatUsageCard } from '../../shared/message.ts';
 import { defineCommand } from '../compat.ts';
 import { musicQueueManager } from '../../features/music/musicQueueManager.ts';
 
@@ -16,14 +15,7 @@ export default defineCommand(
     const state = musicQueueManager.getOrCreate(ctx.roomId);
     const val = Number.parseInt(ctx.args[0] || '', 10);
     if (!Number.isFinite(val) || val < 10 || val > 200) {
-      await ctx.reply(
-        formatUsageCard({
-          command: 'volume',
-          usage: '<10-200>',
-          examples: ['80', '120'],
-          prefix: ctx.prefix,
-        })
-      );
+      await ctx.reply(`Invalid usage. Example: ${ctx.prefix}volume 80`);
       return;
     }
     state.volume = val;

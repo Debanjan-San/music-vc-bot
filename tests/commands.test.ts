@@ -1,24 +1,31 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MusicSessionRegistry } from '../src/bot/music/sessionRegistry.ts';
-import { ScaffoldPlayer } from '../src/bot/music/player.ts';
 import { dispatchMessage } from '../src/bot/dispatch.ts';
 import { createDefaultCommandRegistry } from '../src/commands/index.ts';
-import type { BotCommand, CommandContext, MusicResolver } from '../src/commands/registry.ts';
+import type { BotCommand, CommandContext } from '../src/commands/registry.ts';
 import type { IncomingMessage } from '../src/ports/whatsapp.ts';
+import { SimpleSendBuilder } from '../src/commands/compat.ts';
+import type { MusicClient } from '../src/commands/compat.ts';
+
+function stubMusicClient(): MusicClient {
+  return {
+    waClient: { on: () => undefined, off: () => undefined },
+    voip: undefined,
+    isOpen: false,
+    group: {
+      metadata: async () => ({ participants: [] }),
+      cachedMetadata: async () => ({ participants: [] }),
+    },
+    send: (jid: string) => new SimpleSendBuilder(async () => undefined, jid),
+    botJid: () => '',
+    botLid: () => '',
+    pnToLid: async (jid: string) => jid,
+    isVoipMediaAvailable: async () => false,
+  };
+}
 
 function setup() {
-  const registry = createDefaultCommandRegistry();
-  const sessions = new MusicSessionRegistry({ maxTracks: 5, maxTrackSeconds: 300 });
-  const resolver: MusicResolver = {
-    async resolve(query: string) {
-      return {
-        title: `Result for ${query}`,
-        url: `https://youtu.be/${encodeURIComponent(query)}`,
-        durationSec: 42,
-      };
-    },
-  };
+  const registry = createDefaultCommandRegistry({ client: stubMusicClient(), prefix: '.' });
   const replies: string[] = [];
   return {
     registry,
@@ -26,9 +33,6 @@ function setup() {
     deps: {
       registry,
       prefix: '.',
-      sessions,
-      resolver,
-      player: new ScaffoldPlayer(),
       sendText: async (_jid: string, text: string) => {
         replies.push(text);
       },

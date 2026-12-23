@@ -16,18 +16,12 @@ The template is `.env.example`. In production you really only need `DATABASE_URL
 | --- | --- | --- | --- |
 | `DATABASE_URL` | Your Postgres provider's dashboard (Neon, Supabase, Railway, Render), see below | none | Memory repositories are used when absent (dev only). |
 | `DATABASE_SSL` | `true` for every hosted Postgres, `false` for local docker | `false` | Also implied by `?sslmode=require` in the URL. |
-| `SESSION_ENCRYPTION_KEYS` | Generate yourself (command below) | none | `k1:<base64 32 bytes>[,k2:...]`. Needed for backups and the YouTube cookie. |
+| `SESSION_ENCRYPTION_KEYS` | Generate yourself (command below) | none | `k1:<base64 32 bytes>[,k2:...]`. Needed for the sealed YouTube cookie. |
 | `SESSION_ENCRYPTION_PRIMARY_KEY_ID` | The id you chose in the key spec | `k1` | Which key seals new envelopes. |
-| `BOT_NUMBER` | WhatsApp on the bot phone: Settings, your number | none | International format, digits only, no `+`. |
-| `BOT_NAME` | Pick any display name | `Music Bot` | Shown in logs and cards. |
 | `COMMAND_PREFIX` | Pick one | `.` | 1 to 3 characters. |
 | `APP_MODE` | Pick | `all` | `all`, `bot` or `web`. One instance uses `all`. |
 | `PORT` | Set by the platform | `3000` | Render and Railway inject it. Do not set it there. |
-| `MAX_QUEUE_TRACKS` | Tune | `25` | Per chat. |
-| `MAX_TRACK_SECONDS` | Tune | `600` | Per track. |
 | `VOIP_MAX_CONCURRENT_CALLS` | Tune | `1` | Keep at 1 on low-end hosts. |
-| `MUSIC_IDLE_LEAVE_SECONDS` | Tune | `300` | Leave an idle call. |
-| `YOUTUBE_COOKIE_FILE` | Optional bootstrap file | none | The website upload is preferred. |
 | `FFMPEG_PATH` | `which ffmpeg` | PATH | Only when ffmpeg is not on PATH. |
 | `TUBEPULL_FFMPEG_PATH` | `which ffmpeg` | PATH | Overrides the ffmpeg used by tubepull. |
 | `YTDLP_PATH` | `which yt-dlp` | `yt-dlp` | Only when yt-dlp is not on PATH. |
@@ -42,7 +36,7 @@ Generate the secret:
 node -e "console.log('k1:' + require('crypto').randomBytes(32).toString('base64'))"
 ```
 
-Keep the encryption key somewhere safe. Losing it means the stored session backup and YouTube cookie cannot be decrypted (the live session in the zapo tables still works).
+Keep the encryption key somewhere safe. Losing it means the stored YouTube cookie cannot be decrypted (the live session in the zapo tables still works).
 
 ## Getting a free cloud Postgres
 
@@ -209,7 +203,7 @@ pnpm dev
 
 ## Moving hosts without re-pairing
 
-- Keep the same `DATABASE_URL` and encryption keys. The zapo auth tables and the sealed backup travel with the database.
+- Keep the same `DATABASE_URL` and encryption keys. The zapo auth tables travel with the database.
 - Stop the old worker first. The advisory lock prevents two connections, but a clean handover is faster.
 - If the session is rejected, WhatsApp logged it out: wipe the auth tables and pair again.
 

@@ -6,8 +6,6 @@ import type {
   PairingPatch,
   PairingRecord,
   PairingRepository,
-  SessionBackupRecord,
-  SessionBackupRepository,
   SettingsRepository,
 } from '../../ports/repositories.ts';
 
@@ -85,18 +83,6 @@ export class MemorySettingsRepository implements SettingsRepository {
   }
 }
 
-export class MemorySessionBackupRepository implements SessionBackupRepository {
-  #latest: SessionBackupRecord | null = null;
-
-  async save(sealed: Uint8Array, keyId: string, now: number): Promise<void> {
-    this.#latest = { id: uuid(), keyId, sealed: Uint8Array.from(sealed), createdAt: now };
-  }
-
-  async latest(): Promise<SessionBackupRecord | null> {
-    return this.#latest;
-  }
-}
-
 export class MemoryLeaseRepository implements LeaseRepository {
   #lease: Lease | null = null;
 
@@ -126,7 +112,6 @@ export class MemoryLeaseRepository implements LeaseRepository {
 export interface MemoryRepositories {
   readonly pairing: MemoryPairingRepository;
   readonly settings: MemorySettingsRepository;
-  readonly sessionBackup: MemorySessionBackupRepository;
   readonly lease: MemoryLeaseRepository;
 }
 
@@ -134,7 +119,6 @@ export function createMemoryRepositories(): MemoryRepositories {
   return {
     pairing: new MemoryPairingRepository(),
     settings: new MemorySettingsRepository(),
-    sessionBackup: new MemorySessionBackupRepository(),
     lease: new MemoryLeaseRepository(),
   };
 }

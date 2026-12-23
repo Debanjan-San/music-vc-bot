@@ -1,4 +1,3 @@
-import { formatAlert } from '../../shared/message.ts';
 import { defineCommand } from '../compat.ts';
 import { musicQueueManager } from '../../features/music/musicQueueManager.ts';
 
@@ -12,11 +11,11 @@ export default defineCommand(
   async (ctx) => {
     const state = musicQueueManager.get(ctx.roomId);
     if (!state || !state.isPlaying) {
-      await ctx.reply(formatAlert({ emoji: 'ℹ️', message: 'Nothing is playing right now.' }));
+      await ctx.reply('ℹ️ Nothing is playing right now.');
       return;
     }
     if (state.isPaused) {
-      await ctx.reply(formatAlert({ emoji: '⏸️', message: 'Playback is already paused.' }));
+      await ctx.reply('⏸️ Playback is already paused.');
       return;
     }
     state.isPaused = true;

@@ -1,4 +1,3 @@
-import { formatAlert } from '../../shared/message.ts';
 import { defineCommand } from '../compat.ts';
 import { formatDuration, musicQueueManager } from '../../features/music/musicQueueManager.ts';
 
@@ -18,7 +17,7 @@ export default defineCommand(
     const state = musicQueueManager.get(ctx.roomId);
     if (!state || (!state.current && state.queue.length === 0)) {
       await ctx.reply(
-        formatAlert({ emoji: '🎵', message: `The music queue is empty. Use *${ctx.prefix}vcplay <song | playlist URL>* to add tracks!` })
+        `🎵 The music queue is empty. Use *${ctx.prefix}vcplay <song | playlist URL>* to add tracks!`
       );
       return;
     }

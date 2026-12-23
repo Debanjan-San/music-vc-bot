@@ -41,18 +41,6 @@ export interface SettingsRepository {
   list(prefix?: string): Promise<Readonly<Record<string, string>>>;
 }
 
-export interface SessionBackupRecord {
-  readonly id: string;
-  readonly keyId: string;
-  readonly sealed: Uint8Array;
-  readonly createdAt: number;
-}
-
-export interface SessionBackupRepository {
-  save(sealed: Uint8Array, keyId: string, now: number): Promise<void>;
-  latest(): Promise<SessionBackupRecord | null>;
-}
-
 export interface LeaseRepository {
   get(): Promise<Lease | null>;
   tryAcquire(holder: string, now: number, ttlMs: number): Promise<Lease | null>;

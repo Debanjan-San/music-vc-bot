@@ -1,4 +1,3 @@
-import { formatAlert } from '../../shared/message.ts';
 import { defineCommand } from '../compat.ts';
 import { musicQueueManager } from '../../features/music/musicQueueManager.ts';
 
@@ -14,7 +13,7 @@ export default defineCommand(
     const state = musicQueueManager.get(ctx.roomId);
     if (!state || state.queue.length < 2) {
       await ctx.reply(
-        formatAlert({ emoji: '🔀', message: 'I need at least 2 queued tracks to shuffle.' })
+        '🔀 I need at least 2 queued tracks to shuffle.'
       );
       return;
     }

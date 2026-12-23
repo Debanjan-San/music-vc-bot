@@ -15,7 +15,7 @@ Back to [README](../README.md) · Hosting: [DEPLOY.md](DEPLOY.md) · Roadmap: [R
 - One WhatsApp account, one bot worker, many groups and users.
 - Music playback inside WhatsApp group voice calls, with a chat-audio fallback.
 - Pair-code linking driven by a small website (enter number, receive code, watch it refresh).
-- Cloud session storage in Postgres, with encrypted credential backups.
+- Cloud session storage in Postgres (live zapo auth and signal state).
 - One shared YouTube cookie managed from the website, encrypted at rest.
 - Deployable on Render and Railway, comfortably inside 512 MB to 1 GB RAM.
 - History sync disabled to keep memory and disk flat.
@@ -39,7 +39,7 @@ Back to [README](../README.md) · Hosting: [DEPLOY.md](DEPLOY.md) · Roadmap: [R
 | WebRTC and ffmpeg need real processes | Docker image with `ffmpeg`, not an edge/serverless runtime. |
 | One WhatsApp account | A worker lease plus a Postgres advisory lock guarantee a single connection. |
 | WhatsApp rate limits pairing and media requests | Pair-code cooldown and exponential backoff, YouTube request limits. |
-| Sessions are credentials | Encrypt backups, never log them, never expose them through the website. |
+| Sessions are credentials | Never log them, never expose them through the website. Encrypt the YouTube cookie at rest. |
 
 ---
 
@@ -55,7 +55,7 @@ Back to [README](../README.md) · Hosting: [DEPLOY.md](DEPLOY.md) · Roadmap: [R
                     +---------------------------+
                     |        PostgreSQL          |
                     | settings, pairing rows,    |
-                    | session backup, lease      |
+                    | lease, settings            |
                     +------------+--------------+
                                  ^
                                  |
@@ -114,7 +114,6 @@ Defined in `migrations/0001_init.sql`:
 | --- | --- |
 | `pairing_sessions` | Pairing lifecycle: phone, status (`queued`, `code`, `linked`, `expired`, `error`), code and expiry, attempts, next request time, last error. A partial unique index allows one active row. |
 | `settings` | Key/value store: sealed YouTube cookie, cookie metadata, bot status JSON, bot number. |
-| `session_backups` | AES-256-GCM sealed credential snapshots, newest three kept. |
 | `worker_lease` | Visible lease row with holder, fencing token and expiry. |
 
 The live zapo auth/signal state lives in its own Postgres tables (`@zapo-js/store-postgres`) with a per-bot prefix. Message, thread and contact stores stay in memory because history sync is disabled.
@@ -128,7 +127,7 @@ magic "MVB1" | keyIdLen (1) | keyId | iv (12) | tag (16) | ciphertext
 ```
 
 - AES-256-GCM, 32-byte keys.
-- AAD binds the ciphertext to its use: `whatsapp-session-backup` or `youtube-cookie`.
+- AAD binds the ciphertext to its use: `youtube-cookie`.
 - The key id is stored in clear for rotation. Old keys stay in the ring until every envelope is re-sealed.
 - Decryption failures are generic (`envelope authentication failed`) so they do not leak details.
 
@@ -159,11 +158,10 @@ Rate limiting: at least 60 seconds between pair-code requests, and exponential b
 
 ### Backups
 
-`SessionBackupService` seals the credentials blob with the envelope key ring and stores it in `session_backups`. Written after a successful pairing and on a schedule (milestone 1). To restore on a new host:
+There is no separate credential snapshot service. The live session is the zapo Postgres tables themselves, so moving hosts means pointing the new worker at the same database. To restore on a new host:
 
 1. Deploy with the same `SESSION_ENCRYPTION_KEYS` and primary key id.
-2. Run the restore script (milestone 1) to load the newest backup into the zapo auth store.
-3. Start the worker. If WhatsApp rejects the session, it is logged out and must be re-paired.
+2. Start the worker. It resumes the stored session. If WhatsApp rejects it, pair again from the website.
 
 ### Key rotation
 
@@ -177,7 +175,7 @@ Rate limiting: at least 60 seconds between pair-code requests, and exponential b
 
 ### Logged out
 
-If WhatsApp reports `logged_out`, `device_removed` or `bad_session`, the worker marks the pairing row `error`, wipes the auth store and the backup, and the website asks for a new pair code. It never retries a dead session forever.
+If WhatsApp reports `logged_out`, `device_removed` or `bad_session`, the worker marks the pairing row `error`, wipes the auth store, and the website asks for a new pair code. It never retries a dead session forever.
 
 ---
 
@@ -239,7 +237,7 @@ source -> ffmpeg -> PcmFramer -> volume -> feedLiveAudio(callId, samples)
 - `getFeedWatermarksMs()` provides the pause/resume thresholds for backpressure.
 - `getLiveBufferMs(callId)` is used to sleep between chunks instead of busy looping.
 - One active call globally (`VOIP_MAX_CONCURRENT_CALLS=1`), one ffmpeg per call.
-- Idle for `MUSIC_IDLE_LEAVE_SECONDS` leaves the call and frees the decoder.
+- Idle leave (`MUSIC_LIMITS.IDLE_LEAVE_MS` in code) leaves the call and frees the decoder.
 
 ### 9.5 Call lifecycle
 
@@ -341,7 +339,7 @@ The console is deliberately login-free: it is meant to be reached only by the ow
 
 | Threat | Mitigation |
 | --- | --- |
-| Database leak | Session backups and the YouTube cookie are sealed with AES-256-GCM. Keys live in env vars, not in Postgres. |
+| Database leak | The YouTube cookie is sealed with AES-256-GCM. Keys live in env vars, not in Postgres. Session tables hold live credentials, so still protect database access. |
 | Console reachable by strangers | No secrets are rendered beyond the current pair code; still, deploy behind access control and keep the URL private. |
 | Pair-code abuse | One active row, 60 s cooldown, exponential backoff on 429. |
 | Shell injection | `spawn` with argument arrays only. User text is never passed to a shell. |
@@ -370,8 +368,7 @@ Privacy: messages are processed in memory and not persisted. Media files are tem
 Target: 512 MB with one call, 1 GB for headroom. Knobs:
 
 - `VOIP_MAX_CONCURRENT_CALLS=1`
-- `MAX_QUEUE_TRACKS=25`, `MAX_TRACK_SECONDS=600`
-- `MUSIC_IDLE_LEAVE_SECONDS=300`
+- Queue limits live in `MUSIC_LIMITS` in `musicQueueManager.ts` (50 per group, 5 per user)
 - Postgres pool max 3, 30 s idle timeout
 - History sync off, media on demand
 - `NODE_OPTIONS=--max-old-space-size=384` on a 512 MB instance
@@ -388,7 +385,7 @@ Disk: streamed temp files only, deleted after use. No persistent volume required
 | --- | --- |
 | Worker crash | Platform restarts it. The advisory lock is released, the lease expires after 45 s, the new process takes over. |
 | Duplicate worker | Second instance sees the lock/lease and exits with a warning. |
-| Session logged out | Row marked `error`, auth state and backup wiped, website asks for a new pair code. |
+| Session logged out | Row marked `error`, auth state wiped, website asks for a new pair code. |
 | Postgres down | Repositories fail, the worker retries with backoff, no messages are lost because nothing is persisted from chats. |
 | Pair code 429 | Status `error`, backoff 5 to 60 minutes, website shows the retry time. |
 | Call dropped | ffmpeg killed, call state cleared, queue kept, `play` can rejoin. |
@@ -434,6 +431,6 @@ See [ROADMAP.md](ROADMAP.md) for the detailed checklist.
 1. Should the bot also play in one-to-one calls or only groups?
 2. Per-group DJ permissions for a public bot, or anyone can queue?
 3. Maximum continuous call time before a forced break?
-4. Keep `@zapo-js/store-postgres` or own the store schema for easier backups?
+4. Keep `@zapo-js/store-postgres` or own the store schema?
 5. Alert the owner when the YouTube cookie expires, via WhatsApp DM or only the status page?
 6. Free-tier Postgres (Neon/Supabase) connection limits versus the pool size.

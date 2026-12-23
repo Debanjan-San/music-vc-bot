@@ -14,7 +14,7 @@ Single-account WhatsApp music bot. It links one WhatsApp number through a websit
 - Music in group voice calls: the bot creates a silent voice chat in small groups, and joins an existing voice chat when you ring it.
 - Playlists stay together as containers. You can loop one song, loop the whole playlist, or shuffle only the playlist, and still add normal songs after it.
 - Interactive now playing list with buttons for pause, skip, stop, and loop.
-- Session in Postgres, so redeploys do not need re-pairing. Backups and the YouTube cookie are encrypted with AES-256-GCM.
+- Session in Postgres, so redeploys do not need re-pairing. The YouTube cookie is encrypted with AES-256-GCM.
 - History sync is off. Only live group messages are processed.
 - Runs on Termux / Android arm64 with no native WebRTC build (see the patch section below).
 - Built to host on **Railway** or **Render** with one small always-on container.
@@ -78,7 +78,7 @@ Generate the encryption key with:
 node -e "console.log('k1:' + require('crypto').randomBytes(32).toString('base64'))"
 ```
 
-Keep that key safe. Without it the session backup and the YouTube cookie cannot be decrypted.
+Keep that key safe. Without it the stored YouTube cookie cannot be decrypted.
 
 ### 3. Install and migrate
 
@@ -194,12 +194,11 @@ Only two are required in production: `DATABASE_URL` and `SESSION_ENCRYPTION_KEYS
 | --- | --- | --- |
 | `DATABASE_URL` | none | Postgres URL. Without it the bot uses in-memory storage (dev only). |
 | `DATABASE_SSL` | `false` | `true` for hosted Postgres (Neon, Supabase, Render). |
-| `SESSION_ENCRYPTION_KEYS` | none | `k1:<base64 32 bytes>[,k2:...]`, seals the session backup and YouTube cookie. |
+| `SESSION_ENCRYPTION_KEYS` | none | `k1:<base64 32 bytes>[,k2:...]`, seals the YouTube cookie. |
 | `COMMAND_PREFIX` | `.` | 1 to 3 characters. |
 | `APP_MODE` | `all` | `all` (bot + website), `bot`, or `web`. |
 | `MUSIC_CHAT_AUDIO_FALLBACK` | `true` | Set `false` to never send audio files to chat. |
 | `VOIP_MAX_CONCURRENT_CALLS` | `1` | Keep at 1 on small hosts. |
-| `MAX_QUEUE_TRACKS` | `25` | Per group. |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error`, `silent`. |
 
 `PORT` is injected by Railway and Render. Never set it there.

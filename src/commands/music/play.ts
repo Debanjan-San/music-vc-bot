@@ -1,5 +1,4 @@
 import type { ZapoClientAdapter } from '../compat.ts';
-import { formatAlert, formatUsageCard } from '../../shared/message.ts';
 import { defineCommand } from '../compat.ts';
 import { isUserGroupAdmin } from '../compat.ts';
 import { MusicPlayerService } from '../../features/music/musicPlayerService.ts';
@@ -19,14 +18,7 @@ export default defineCommand(
   async (ctx) => {
     const query = ctx.raw.trim();
     if (!query) {
-      await ctx.reply(
-        formatUsageCard({
-          command: 'vcplay',
-          usage: '<song name | YouTube URL | playlist URL>',
-          examples: ['lofi hip hop', 'https://youtu.be/dQw4w9WgXcQ', 'playlist URL'],
-          prefix: ctx.prefix,
-        })
-      );
+      await ctx.reply(`Invalid usage. Example: ${ctx.prefix}vcplay lofi hip hop`);
       return;
     }
 
@@ -46,7 +38,7 @@ export default defineCommand(
     });
 
     if ('error' in res) {
-      await ctx.reply(formatAlert({ emoji: '🚫', message: res.error }));
+      await ctx.reply(`🚫 ${res.error}`);
       return;
     }
 

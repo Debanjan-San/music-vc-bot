@@ -1,19 +1,10 @@
-import type { CommandRegistry, PlayerControl, MusicResolver } from '../commands/registry.ts';
-import type { MusicSessionRegistry } from './music/sessionRegistry.ts';
+import type { CommandRegistry } from '../commands/registry.ts';
 import type { IncomingMessage } from '../ports/whatsapp.ts';
 
 export interface DispatchDeps {
   readonly registry: CommandRegistry;
   readonly prefix: string;
-  readonly sessions: MusicSessionRegistry;
-  readonly resolver: MusicResolver;
-  readonly player: PlayerControl;
   readonly sendText: (jid: string, text: string, quote?: unknown) => Promise<void>;
-  readonly sendAudio?: (
-    jid: string,
-    audio: Uint8Array,
-    options: { mimetype: string; seconds?: number; quote?: unknown }
-  ) => Promise<void>;
 }
 
 function jidDigits(jid: string): string {
@@ -46,7 +37,6 @@ export async function dispatchMessage(
   const parsed = deps.registry.parse(deps.prefix, text);
   if (!parsed) return false;
   const phone = senderPhone(message);
-  const sendAudio = deps.sendAudio;
   await parsed.command.run({
     chatJid: message.chatJid,
     senderJid: message.senderJid,
@@ -58,16 +48,7 @@ export async function dispatchMessage(
     prefix: deps.prefix,
     receivedAt: Date.now(),
     ...(message.quote !== undefined ? { quote: message.quote } : {}),
-    queue: deps.sessions.queueFor(message.chatJid),
-    resolver: deps.resolver,
-    player: deps.player,
     reply: (text) => deps.sendText(message.chatJid, text, message.quote),
-    ...(sendAudio
-      ? {
-          sendAudio: (audio, options) =>
-            sendAudio(message.chatJid, audio, { ...options, quote: message.quote }),
-        }
-      : {}),
   });
   return true;
 }

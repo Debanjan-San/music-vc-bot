@@ -1,5 +1,4 @@
 import { KeyRing, parseKeyRing } from './core/crypto/envelope.ts';
-import { normalizePhoneNumber } from './shared/phone.ts';
 import { parseLogLevel } from './shared/logger.ts';
 import type { LogLevel } from './shared/logger.ts';
 
@@ -11,17 +10,9 @@ export interface AppConfig {
   readonly databaseUrl: string | null;
   readonly databaseSsl: boolean;
   readonly keyRing: KeyRing | null;
-  readonly botNumber: string | null;
-  readonly botName: string;
   readonly commandPrefix: string;
   readonly logLevel: LogLevel;
-  readonly limits: {
-    readonly maxQueueTracks: number;
-    readonly maxTrackSeconds: number;
-    readonly maxConcurrentCalls: number;
-    readonly musicIdleLeaveSeconds: number;
-  };
-  readonly youtubeCookieFile: string | null;
+  readonly maxConcurrentCalls: number;
 }
 
 function intEnv(
@@ -60,12 +51,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const keySpec = env.SESSION_ENCRYPTION_KEYS?.trim();
   const keyRing = keySpec ? parseKeyRing(primaryKeyId, keySpec) : null;
 
-  const rawBotNumber = env.BOT_NUMBER?.trim();
-  const botNumber = rawBotNumber ? normalizePhoneNumber(rawBotNumber) : null;
-  if (rawBotNumber && !botNumber) {
-    throw new Error('BOT_NUMBER must be an international number, digits only');
-  }
-
   const prefix = env.COMMAND_PREFIX?.trim() || '.';
   if (prefix.length > 3 || /\s/.test(prefix)) {
     throw new Error('COMMAND_PREFIX must be 1 to 3 characters without spaces');
@@ -77,16 +62,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     databaseUrl: env.DATABASE_URL?.trim() || null,
     databaseSsl: boolEnv(env, 'DATABASE_SSL', false),
     keyRing,
-    botNumber,
-    botName: env.BOT_NAME?.trim() || 'Music Bot',
     commandPrefix: prefix,
     logLevel: parseLogLevel(env.LOG_LEVEL),
-    limits: {
-      maxQueueTracks: intEnv(env, 'MAX_QUEUE_TRACKS', 25, 1, 500),
-      maxTrackSeconds: intEnv(env, 'MAX_TRACK_SECONDS', 600, 30, 7200),
-      maxConcurrentCalls: intEnv(env, 'VOIP_MAX_CONCURRENT_CALLS', 1, 1, 10),
-      musicIdleLeaveSeconds: intEnv(env, 'MUSIC_IDLE_LEAVE_SECONDS', 300, 30, 3600),
-    },
-    youtubeCookieFile: env.YOUTUBE_COOKIE_FILE?.trim() || null,
+    maxConcurrentCalls: intEnv(env, 'VOIP_MAX_CONCURRENT_CALLS', 1, 1, 10),
   };
 }

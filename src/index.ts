@@ -1,12 +1,9 @@
 import { openRepositories } from './adapters/index.ts';
-import { TubepullResolver } from './adapters/youtube/resolver.ts';
 import { YouTubeCookieFile } from './features/download/cookieFile.ts';
 import { ZapoWhatsAppAdapter } from './adapters/zapo/adapter.ts';
 import { createDefaultCommandRegistry } from './commands/index.ts';
 import { registerMusicCommands } from './commands/music/index.ts';
 import { dispatchMessage } from './bot/dispatch.ts';
-import { ScaffoldPlayer } from './bot/music/player.ts';
-import { MusicSessionRegistry } from './bot/music/sessionRegistry.ts';
 import { BotWorker } from './bot/worker.ts';
 import { loadConfig } from './config.ts';
 import { PairingBroker, PairingService } from './core/pairing/broker.ts';
@@ -33,7 +30,7 @@ async function main(): Promise<void> {
     ? new ZapoWhatsAppAdapter({
         databaseUrl: config.databaseUrl,
         databaseSsl: config.databaseSsl,
-        maxConcurrentCalls: config.limits.maxConcurrentCalls,
+        maxConcurrentCalls: config.maxConcurrentCalls,
         logger,
       })
     : null;
@@ -73,17 +70,10 @@ async function main(): Promise<void> {
       }, 10 * 60_000);
       cookieTimer.unref();
     }
-    const registry = createDefaultCommandRegistry();
-    registerMusicCommands(registry, {
-      client: whatsapp.musicClient(),
-      prefix: config.commandPrefix,
-    });
-    const sessions = new MusicSessionRegistry({
-      maxTracks: config.limits.maxQueueTracks,
-      maxTrackSeconds: config.limits.maxTrackSeconds,
-    });
-    const resolver = new TubepullResolver();
-    const player = new ScaffoldPlayer();
+    const musicClient = whatsapp.musicClient();
+    const runtime = { client: musicClient, prefix: config.commandPrefix };
+    const registry = createDefaultCommandRegistry(runtime);
+    registerMusicCommands(registry, runtime);
 
     worker = new BotWorker({
       instanceId: shortId(6),
@@ -98,11 +88,7 @@ async function main(): Promise<void> {
           {
             registry,
             prefix: config.commandPrefix,
-            sessions,
-            resolver,
-            player,
             sendText: (jid, text, quote) => whatsapp.sendText(jid, text, quote),
-            sendAudio: (jid, audio, options) => whatsapp.sendAudio(jid, audio, options),
           },
           message
         );

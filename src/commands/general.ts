@@ -1,24 +1,33 @@
+import { defineCommand } from './compat.ts';
 import type { BotCommand } from './registry.ts';
 
-export const pingCommand: BotCommand = {
-  name: 'ping',
-  aliases: ['pong'],
-  description: 'Check the bot is alive and how long it took to handle this',
-  async run(context): Promise<void> {
-    const latencyMs = Math.max(0, Date.now() - context.receivedAt);
-    await context.reply(`Pong! ${latencyMs}ms`);
+export const pingCommand = defineCommand(
+  {
+    name: 'ping',
+    aliases: ['pong'],
+    description: 'Check the bot is alive and how long it took to handle this',
+    category: 'general',
   },
-};
+  async (ctx) => {
+    const latencyMs = Math.max(0, Date.now() - ctx.receivedAt);
+    await ctx.reply(`Pong! ${latencyMs}ms`);
+  }
+);
 
 /**
- * Groups commands by category and renders a compact menu.
+ * Lists every registered command, grouped by category. Takes a getter
+ * instead of the registry itself so it can be registered while the
+ * registry is still being built.
  */
-export function menuCommand(getCommands: () => readonly BotCommand[]): BotCommand {
-  return {
-    name: 'menu',
-    aliases: ['help', 'commands'],
-    description: 'List every command and how to use it',
-    async run(context): Promise<void> {
+export function menuCommand(getCommands: () => readonly BotCommand[]) {
+  return defineCommand(
+    {
+      name: 'menu',
+      aliases: ['help', 'commands'],
+      description: 'List every command and how to use it',
+      category: 'general',
+    },
+    async (ctx) => {
       const commands = [...getCommands()].sort((a, b) => a.name.localeCompare(b.name));
 
       const musicCommands: BotCommand[] = [];
@@ -36,7 +45,7 @@ export function menuCommand(getCommands: () => readonly BotCommand[]): BotComman
         lines.push('🎵 Music');
         for (const command of musicCommands) {
           const usage = command.usage ? ` ${command.usage}` : '';
-          lines.push(`${context.prefix}${command.name}${usage} · ${command.description}`);
+          lines.push(`${ctx.prefix}${command.name}${usage} · ${command.description}`);
         }
         lines.push('');
       }
@@ -44,12 +53,12 @@ export function menuCommand(getCommands: () => readonly BotCommand[]): BotComman
         lines.push('🛠 General');
         for (const command of generalCommands) {
           const usage = command.usage ? ` ${command.usage}` : '';
-          lines.push(`${context.prefix}${command.name}${usage} · ${command.description}`);
+          lines.push(`${ctx.prefix}${command.name}${usage} · ${command.description}`);
         }
       }
       lines.push('');
       lines.push('Reply to any message with a command, or tap a row in the music player list.');
-      await context.reply(lines.join('\n'));
-    },
-  };
+      await ctx.reply(lines.join('\n'));
+    }
+  );
 }

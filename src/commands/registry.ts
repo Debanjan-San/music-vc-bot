@@ -1,29 +1,3 @@
-import type { MusicQueue, Track } from '../features/music/musicQueueManager.ts';
-
-export interface ResolvedTrack {
-  readonly title: string;
-  readonly url: string;
-  readonly durationSec: number;
-}
-
-export interface MusicResolver {
-  resolve(query: string): Promise<ResolvedTrack>;
-}
-
-export interface PlayerControl {
-  play(chatJid: string, track: Track): Promise<void>;
-  skip(chatJid: string): Promise<Track | null>;
-  stop(chatJid: string): Promise<void>;
-  pause(chatJid: string): boolean;
-  resume(chatJid: string): boolean;
-  nowPlaying(chatJid: string): Track | null;
-}
-
-export interface AudioReplyOptions {
-  readonly mimetype: string;
-  readonly seconds?: number;
-}
-
 export interface CommandContext {
   readonly chatJid: string;
   readonly senderJid: string;
@@ -41,12 +15,7 @@ export interface CommandContext {
   readonly receivedAt: number;
   /** Original stanza reference, for quoting. */
   readonly quote?: unknown;
-  readonly queue: MusicQueue;
-  readonly resolver: MusicResolver;
-  readonly player: PlayerControl;
   readonly reply: (text: string) => Promise<void>;
-  /** Present when the transport can send audio, quotes the triggering message. */
-  readonly sendAudio?: (audio: Uint8Array, options: AudioReplyOptions) => Promise<void>;
 }
 
 export interface BotCommand {

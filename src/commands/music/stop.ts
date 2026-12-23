@@ -1,5 +1,4 @@
 import type { ZapoClientAdapter } from '../compat.ts';
-import { formatAlert } from '../../shared/message.ts';
 import { defineCommand } from '../compat.ts';
 import { MusicPlayerService } from '../../features/music/musicPlayerService.ts';
 
@@ -18,7 +17,7 @@ export default defineCommand(
       ctx.roomId
     );
     if (!stopped) {
-      await ctx.reply(formatAlert({ emoji: 'ℹ️', message: 'No active music session in this group.' }));
+      await ctx.reply('ℹ️ No active music session in this group.');
       return;
     }
     await ctx.reply('Music Stopped\nQueue: Cleared\nVoice Call: Left session cleanly');

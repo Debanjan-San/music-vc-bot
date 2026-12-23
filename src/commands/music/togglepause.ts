@@ -1,4 +1,3 @@
-import { formatAlert } from '../../shared/message.ts';
 import { defineCommand } from '../compat.ts';
 import { musicQueueManager } from '../../features/music/musicQueueManager.ts';
 
@@ -13,7 +12,7 @@ export default defineCommand(
   async (ctx) => {
     const res = musicQueueManager.togglePause(ctx.roomId);
     if (!res.ok) {
-      await ctx.reply(formatAlert({ emoji: 'ℹ️', message: res.reason }));
+      await ctx.reply(`ℹ️ ${res.reason}`);
       return;
     }
 

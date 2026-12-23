@@ -1,4 +1,3 @@
-import { formatUsageCard } from '../../shared/message.ts';
 import { defineCommand } from '../compat.ts';
 import { musicQueueManager, type LoopMode } from '../../features/music/musicQueueManager.ts';
 
@@ -15,14 +14,7 @@ export default defineCommand(
   async (ctx) => {
     const arg = (ctx.args[0] || '').toLowerCase();
     if (arg !== 'off' && arg !== 'track' && arg !== 'queue') {
-      await ctx.reply(
-        formatUsageCard({
-          command: 'loop',
-          usage: '<off|track|queue>',
-          examples: ['track', 'queue', 'off'],
-          prefix: ctx.prefix,
-        })
-      );
+      await ctx.reply(`Invalid usage. Example: ${ctx.prefix}loop track`);
       return;
     }
     const mode = musicQueueManager.setLoopMode(ctx.roomId, arg as LoopMode);

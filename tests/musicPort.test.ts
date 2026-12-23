@@ -153,16 +153,6 @@ test('a ported command runs through the bridge', async () => {
     raw: '80',
     prefix: '.',
     receivedAt: Date.now(),
-    queue: new MusicQueue({ maxTracks: 5, maxTrackSeconds: 100 }),
-    resolver: { resolve: async () => ({ title: 'x', url: 'y', durationSec: 1 }) },
-    player: {
-      play: async () => undefined,
-      skip: async () => null,
-      stop: async () => undefined,
-      pause: () => false,
-      resume: () => false,
-      nowPlaying: () => null,
-    },
     reply: async (text) => {
       replies.push(text);
     },

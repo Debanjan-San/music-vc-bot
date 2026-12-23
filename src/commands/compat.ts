@@ -194,6 +194,8 @@ export interface MusicCommandContext {
   readonly args: readonly string[];
   readonly raw: string;
   readonly prefix: string;
+  /** Epoch ms when the message was dispatched, used by ping. */
+  readonly receivedAt: number;
   readonly isMod: boolean;
   readonly isSubMod: boolean;
   readonly msg: MusicCommandMessage;
@@ -251,6 +253,7 @@ function buildMusicContext(
     args: [...context.args],
     raw: context.raw,
     prefix: context.prefix || runtime.prefix,
+    receivedAt: context.receivedAt,
     isMod: false,
     isSubMod: false,
     msg: { message: () => context.quote ?? null },

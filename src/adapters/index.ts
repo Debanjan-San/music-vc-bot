@@ -2,7 +2,6 @@ import type { Logger } from '../shared/logger.ts';
 import type {
   LeaseRepository,
   PairingRepository,
-  SessionBackupRepository,
   SettingsRepository,
 } from '../ports/repositories.ts';
 import { createMemoryRepositories } from './memory/repositories.ts';
@@ -11,7 +10,6 @@ import { openPostgresRepositories } from './postgres/index.ts';
 export interface RepositoryBundle {
   readonly pairing: PairingRepository;
   readonly settings: SettingsRepository;
-  readonly sessionBackup: SessionBackupRepository;
   readonly lease: LeaseRepository;
   readonly close: () => Promise<void>;
 }
@@ -33,7 +31,6 @@ export async function openRepositories(options: {
   return {
     pairing: memory.pairing,
     settings: memory.settings,
-    sessionBackup: memory.sessionBackup,
     lease: memory.lease,
     close: async () => undefined,
   };

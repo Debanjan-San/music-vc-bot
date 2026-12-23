@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import { CallState } from '@zapo-js/voip';
 import type { ZapoClientAdapter } from '../../commands/compat.ts';
 import { ffmpegPath } from '../../shared/ffmpeg.ts';
-import { formatAlert } from '../../shared/message.ts';
+
 import {
   getYouTubeInfo,
   listYoutubePlaylist,
@@ -175,7 +175,7 @@ function ensureCallListeners(client: ZapoClientAdapter): void {
       state.stopRequested = true;
       void client
         .send(state.groupJid)
-        .text(formatAlert({ emoji: '📞', message: 'Voice call ended. Music playback stopped.' }))
+        .text('📞 Voice call ended. Music playback stopped.')
         .then(undefined, () => null);
     }
   }) as never);
