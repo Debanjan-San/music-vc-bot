@@ -50,7 +50,6 @@ export interface GroupMusicState {
   prefetched: { trackId: string; promise: Promise<{ filePath: string }> } | null;
   cachedAudio: { trackId: string; filePath: string } | null;
   ffmpegProc: ChildProcess | null;
-  videoProc: ChildProcess | null;
   skipRequested: boolean;
   stopRequested: boolean;
   readonly skipVotes: Set<string>;
@@ -243,7 +242,6 @@ class MusicQueueManager {
       prefetched: null,
       cachedAudio: null,
       ffmpegProc: null,
-      videoProc: null,
       skipRequested: false,
       stopRequested: false,
       skipVotes: new Set<string>(),
@@ -447,10 +445,6 @@ class MusicQueueManager {
       state.ffmpegProc.kill('SIGKILL');
     }
     state.ffmpegProc = null;
-    if (state.videoProc && !state.videoProc.killed) {
-      state.videoProc.kill('SIGKILL');
-    }
-    state.videoProc = null;
 
     if (state.cachedAudio) {
       const fp = state.cachedAudio.filePath;

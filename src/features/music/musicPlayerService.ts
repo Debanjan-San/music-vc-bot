@@ -179,10 +179,6 @@ function ensureCallListeners(client: ZapoClientAdapter): void {
       state.ffmpegProc.kill('SIGKILL');
       state.ffmpegProc = null;
     }
-    if (state.videoProc && !state.videoProc.killed) {
-      state.videoProc.kill('SIGKILL');
-      state.videoProc = null;
-    }
     if (wasActive && state.isPlaying && !state.stopRequested) {
       state.stopRequested = true;
       void client
@@ -261,15 +257,12 @@ async function resolveTrack(
 async function resolvePlaylistTracks(
   url: string,
   requestedBy: string,
-  requestedByPhone: string,
-  video = false
+  requestedByPhone: string
 ): Promise<{ tracks: MusicTrack[] } | { error: string }> {
   try {
     const entries = await listYoutubePlaylist(url);
-    const profile = video ? currentVideoProfile() : null;
-    const limit = video && profile ? profile.maxDurationSec : MAX_TRACK_SECONDS;
     const tracks = entries
-      .filter((entry) => !entry.durationSec || entry.durationSec <= limit)
+      .filter((entry) => !entry.durationSec || entry.durationSec <= MAX_TRACK_SECONDS)
       .map((entry) =>
         makeTrack({
           url: `https://www.youtube.com/watch?v=${entry.id}`,
@@ -277,15 +270,10 @@ async function resolvePlaylistTracks(
           durationSec: entry.durationSec,
           requestedBy,
           requestedByPhone,
-          ...(video ? { video: true } : {}),
         })
       );
     if (tracks.length === 0) {
-      return {
-        error: video
-          ? `No videos within this server's video limit (${profile ? formatDuration(profile.maxDurationSec) : 'unknown'}) were found in that playlist.`
-          : 'No tracks under 7 minutes were found in that playlist.',
-      };
+      return { error: 'No tracks under 7 minutes were found in that playlist.' };
     }
     return { tracks };
   } catch (err: unknown) {
@@ -767,119 +755,6 @@ async function acquireVideo(
   return { filePath: dl.filePath, cleanup: dl.cleanup };
 }
 
-/**
- * Streams a track as video into the active call alongside the audio pump.
- * Enables the bot camera (or screen share when MUSIC_VIDEO_MODE=share),
- * encodes H.264 Annex-B with ffmpeg, splits access units, and feeds them.
- * Resolves when the encoder ends or the track is skipped/stopped.
- */
-async function streamVideoViaVoip(
-  client: ZapoClientAdapter,
-  state: GroupMusicState,
-  videoPath: string,
-  callId: string,
-  profile: VideoProfile
-): Promise<void> {
-  const voip = client.voip!;
-  if (!voip.getCall(callId) || !voip.setVideoEnabled || !voip.feedLiveVideo) {
-    console.warn('[video] voip coordinator cannot send video');
-    return;
-  }
-
-  const shareMode = process.env.MUSIC_VIDEO_MODE === 'share';
-  for (const cid of Array.from(state.callIds.keys())) {
-    try {
-      await voip.setVideoEnabled(cid, true);
-      if (shareMode && voip.setScreenShare) await voip.setScreenShare(cid, true);
-      console.log(`[video] camera ${shareMode ? 'share' : 'on'} enabled for ${cid}`);
-    } catch (err: unknown) {
-      console.warn(
-        `[video] enable video failed for ${cid}: ${err instanceof Error ? err.message : String(err)}`
-      );
-    }
-  }
-
-  await new Promise<void>((resolve) => {
-    const proc = spawn(
-      ffmpegPath(),
-      ffmpegVideoArgs(videoPath, {
-        width: widthForHeight(profile.height),
-        height: profile.height,
-        fps: profile.fps,
-      }),
-      {
-        stdio: ['ignore', 'pipe', 'pipe'],
-      }
-    );
-    state.videoProc = proc;
-    console.log(`[video] ffmpeg started pid=${proc.pid ?? '-'} for ${videoPath}`);
-
-    const splitter = new AnnexBSplitter();
-    let frames = 0;
-    let packets = 0;
-    let loggedFirst = false;
-
-    const feed = (unit: Uint8Array): void => {
-      if (state.skipRequested || state.stopRequested) return;
-      pruneEndedCalls(voip, state);
-      const timestampUs = Math.round((frames * 1_000_000) / profile.fps);
-      for (const cid of Array.from(state.callIds.keys())) {
-        try {
-          const sent = voip.feedLiveVideo!(cid, unit, timestampUs) ?? 0;
-          packets += sent;
-          if (sent > 0 && !loggedFirst) {
-            loggedFirst = true;
-            console.log(`[video] first frame went out: ${sent} packets to ${cid}`);
-          }
-        } catch (err: unknown) {
-          console.warn(
-            `[video] feedLiveVideo failed for ${cid}: ${err instanceof Error ? err.message : String(err)}`
-          );
-          state.callIds.delete(cid);
-        }
-      }
-      frames += 1;
-      if (voip.requestVideoKeyFrame && frames % 45 === 0) {
-        for (const cid of Array.from(state.callIds.keys())) {
-          try {
-            voip.requestVideoKeyFrame(cid);
-          } catch {
-            // ignore: next GOP keyframe arrives within a second anyway
-          }
-        }
-      }
-    };
-
-    proc.stdout.on('data', (chunk: Buffer) => {
-      for (const unit of splitter.push(chunk)) feed(unit);
-    });
-
-    proc.on('error', (err: Error) => {
-      console.warn(`[video] ffmpeg error: ${err.message}`);
-      resolve();
-    });
-    proc.on('close', (code, signal) => {
-      for (const unit of splitter.flush()) feed(unit);
-      console.log(
-        `[video] ffmpeg closed code=${code ?? '-'} signal=${signal ?? '-'} frames=${frames} packets=${packets}`
-      );
-      if (state.videoProc === proc) state.videoProc = null;
-      resolve();
-    });
-
-    proc.stderr.on('data', () => undefined);
-  });
-
-  if (shareMode && voip.setScreenShare) {
-    for (const cid of Array.from(state.callIds.keys())) {
-      await Promise.resolve(voip.setScreenShare?.(cid, false)).catch(() => undefined);
-    }
-  }
-  for (const cid of Array.from(state.callIds.keys())) {
-    await Promise.resolve(voip.setVideoEnabled?.(cid, false)).catch(() => undefined);
-  }
-}
-
 async function sendNowPlayingCard(
   client: ZapoClientAdapter,
   state: GroupMusicState,
@@ -890,7 +765,7 @@ async function sendNowPlayingCard(
   const isRadio = track.source === 'radio';
   const text = isRadio
     ? `Now Playing\nStation: ${track.title}\nChannel: ${track.author}\nDuration: Live\nRequested By: ${track.requestedBy}\nMode: ${modeLabel}\nQueue: ${state.queue.length} upcoming • Vol ${state.volume}%`
-    : `Now Playing\nTrack: ${track.title}\nChannel: ${track.author}\nDuration: ${track.durationSec ? formatDuration(track.durationSec) : 'Live / Auto'}\nRequested By: ${track.requestedBy}\nMode: ${modeLabel}${track.video ? ` • 📺 Video ${currentVideoProfile().label}` : ''}\nQueue: ${state.queue.length} upcoming • Vol ${state.volume}% • Loop ${state.loopMode}`;
+    : `Now Playing\nTrack: ${track.title}\nChannel: ${track.author}\nDuration: ${track.durationSec ? formatDuration(track.durationSec) : 'Live / Auto'}\nRequested By: ${track.requestedBy}\nMode: ${modeLabel}\nQueue: ${state.queue.length} upcoming • Vol ${state.volume}% • Loop ${state.loopMode}`;
 
   const sections = [
     {
@@ -1031,28 +906,9 @@ async function runGroupLoop(client: ZapoClientAdapter, state: GroupMusicState): 
       state.skipRequested = false;
       state.skipVotes.clear();
 
-      // Video tracks get the server profile's duration limit (spec-based);
-      // anything over it falls back to audio-only with a note. Plain audio
-      // tracks keep the 7-minute rule.
-      const profile = currentVideoProfile();
-      const wantVideo =
-        next.video === true &&
-        profile.allowVideo &&
-        (next.durationSec === 0 || next.durationSec <= profile.maxDurationSec);
-      if (next.video && !wantVideo) {
-        await client
-          .send(state.groupJid)
-          .text(
-            profile.allowVideo
-              ? `📺 *${next.title}* is ${formatDuration(next.durationSec)} - over this server's video limit (${formatDuration(profile.maxDurationSec)} @ ${profile.label}). Playing audio only.`
-              : `📺 Video is disabled on this server. Playing *${next.title}* as audio only.`
-          )
-          .then(undefined, () => null);
-      }
-
       // Playlist entries can have an unknown duration at queue time: skip
       // anything that turns out to be 7 minutes or longer.
-      if (!next.video && next.durationSec > MAX_TRACK_SECONDS) {
+      if (next.durationSec > MAX_TRACK_SECONDS) {
         await client
           .send(state.groupJid)
           .text(`⏭️ Skipped *${next.title}*: it is longer than 7 minutes.`)
@@ -1101,31 +957,6 @@ async function runGroupLoop(client: ZapoClientAdapter, state: GroupMusicState): 
               if (state.skipRequested || state.stopRequested || state.callIds.size === 0) break;
               console.warn(`[music] radio stream ended, reconnect ${attempt}/5 for ${state.groupJid}`);
               await new Promise((r) => setTimeout(r, 2_000));
-            }
-          } else if (wantVideo) {
-            let video: Awaited<ReturnType<typeof acquireVideo>> | null = null;
-            try {
-              video = await acquireVideo(next, profile);
-            } catch (err: unknown) {
-              console.warn(
-                `[video] download failed for ${state.groupJid}, audio only: ${err instanceof Error ? err.message : String(err)}`
-              );
-              await client
-                .send(state.groupJid)
-                .text(`📺 Could not load the video for *${next.title}* - playing audio only.`)
-                .then(undefined, () => null);
-            }
-            if (video) {
-              try {
-                await Promise.all([
-                  streamTrackViaVoip(client, state, audioFile, callId),
-                  streamVideoViaVoip(client, state, video.filePath, callId, profile),
-                ]);
-              } finally {
-                await video.cleanup().catch(() => undefined);
-              }
-            } else {
-              await streamTrackViaVoip(client, state, audioFile, callId);
             }
           } else {
             await streamTrackViaVoip(client, state, audioFile, callId);
@@ -1431,8 +1262,6 @@ export class MusicPlayerService {
     requestedBy: string;
     requestedByPhone: string;
     isPrivileged: boolean;
-    /** Stream as video (subject to the server video profile limits). */
-    video?: boolean;
   }): Promise<
     | {
         track: MusicTrack;
@@ -1518,13 +1347,12 @@ export class MusicPlayerService {
       const resolved = await resolvePlaylistTracks(
         params.query,
         params.requestedBy,
-        params.requestedByPhone,
-        params.video === true
+        params.requestedByPhone
       );
       if ('error' in resolved) return resolved;
       tracks = resolved.tracks;
     } else {
-      const resolved = await tryResolveTrack(params.query, params.requestedBy, params.requestedByPhone, params.video === true);
+      const resolved = await tryResolveTrack(params.query, params.requestedBy, params.requestedByPhone);
       if ('error' in resolved) return resolved;
       tracks = [resolved.track];
     }
@@ -1623,9 +1451,6 @@ export class MusicPlayerService {
     state.skipRequested = true;
     if (state.ffmpegProc && !state.ffmpegProc.killed) {
       state.ffmpegProc.kill('SIGKILL');
-    }
-    if (state.videoProc && !state.videoProc.killed) {
-      state.videoProc.kill('SIGKILL');
     }
     return true;
   }

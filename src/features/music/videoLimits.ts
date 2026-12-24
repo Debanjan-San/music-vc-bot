@@ -96,8 +96,3 @@ export function currentVideoProfile(): VideoProfile {
   cachedProfile ??= videoProfileForSpecs(detectSystemSpecs(), process.env);
   return cachedProfile;
 }
-
-/** Test hook: forget the cached profile so env changes take effect. */
-export function resetVideoProfileCache(): void {
-  cachedProfile = null;
-}
