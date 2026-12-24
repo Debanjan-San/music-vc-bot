@@ -18,6 +18,8 @@ export interface MusicTrack {
   readonly playlistId?: string;
   /** Playback source. Radio tracks carry a raw stream URL and no duration. */
   readonly source?: 'youtube' | 'radio';
+  /** Also send this track as video into the call (YouTube tracks only). */
+  readonly video?: boolean;
 }
 
 export interface PlaylistInfo {
@@ -48,6 +50,7 @@ export interface GroupMusicState {
   prefetched: { trackId: string; promise: Promise<{ filePath: string }> } | null;
   cachedAudio: { trackId: string; filePath: string } | null;
   ffmpegProc: ChildProcess | null;
+  videoProc: ChildProcess | null;
   skipRequested: boolean;
   stopRequested: boolean;
   readonly skipVotes: Set<string>;
@@ -240,6 +243,7 @@ class MusicQueueManager {
       prefetched: null,
       cachedAudio: null,
       ffmpegProc: null,
+      videoProc: null,
       skipRequested: false,
       stopRequested: false,
       skipVotes: new Set<string>(),
@@ -336,7 +340,7 @@ class MusicQueueManager {
    * Returns the next track to play, or null if the queue is exhausted.
    * Callers should handle loop='queue' wrapping themselves if desired.
    */
-  advance(state: GroupMusicState, opts?: { skipped?: boolean }): MusicTrack | null {
+  advance(state: GroupMusicState, opts?: { skipped?: boolean; replayCurrent?: boolean }): MusicTrack | null {
     const skipped = opts?.skipped === true;
     if (state.queue.length === 0) return null;
     const current = state.current;
@@ -356,6 +360,12 @@ class MusicQueueManager {
       state.current = first;
       state.currentPlaylistId = first.playlistId ?? null;
       return first;
+    }
+
+    // Restarted loop (ring arrived after wait-for-ring): replay the waited track.
+    if (opts?.replayCurrent && !skipped) {
+      state.lastActivityAt = Date.now();
+      return current;
     }
 
     const currentPlaylistId = current.playlistId ?? null;
@@ -437,6 +447,10 @@ class MusicQueueManager {
       state.ffmpegProc.kill('SIGKILL');
     }
     state.ffmpegProc = null;
+    if (state.videoProc && !state.videoProc.killed) {
+      state.videoProc.kill('SIGKILL');
+    }
+    state.videoProc = null;
 
     if (state.cachedAudio) {
       const fp = state.cachedAudio.filePath;

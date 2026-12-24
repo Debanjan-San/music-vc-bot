@@ -47,6 +47,28 @@ export interface VoipCoordinatorLike {
   feedLiveAudio(callId: string, samples: Float32Array): number;
   getLiveBufferMs(callId: string): number;
   getFeedWatermarksMs(): { pauseMs: number; resumeMs: number };
+  /** Video plane, when the voip build supports it. */
+  setVideoEnabled?(callId: string, enabled: boolean): Promise<void> | void;
+  setScreenShare?(callId: string, enabled: boolean): Promise<void> | void;
+  feedLiveVideo?(callId: string, unit: Uint8Array, timestampUs: number): number;
+  requestVideoKeyFrame?(callId: string, ssrc?: number): boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Raw stanza escape hatch (call links and other control-plane IQs)
+// ---------------------------------------------------------------------------
+
+/** Minimal structural copy of the transport's binary node. */
+export interface RawNode {
+  tag: string;
+  attrs: Record<string, string>;
+  content?: RawNode[] | Uint8Array | string;
+}
+
+/** The `client.lowlevel` subset used for control-plane IQs. */
+export interface LowLevelLike {
+  query(node: RawNode, timeoutMs?: number): Promise<RawNode>;
+  sendNode(node: RawNode): Promise<void>;
 }
 
 /** The player only subscribes to events on the underlying WaClient. */
@@ -96,6 +118,8 @@ export interface MusicClient {
   readonly voip: VoipCoordinatorLike | undefined;
   readonly isOpen: boolean;
   readonly group: MusicGroupApi;
+  /** Raw node send/query, when the adapter exposes it (call links need it). */
+  readonly lowlevel?: LowLevelLike | undefined;
   send(jid: string): MusicMessageSender;
   botJid(): string;
   botLid(): string;

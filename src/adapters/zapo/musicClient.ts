@@ -4,11 +4,13 @@ import type { WaClient, WaIncomingMessageEvent } from 'zapo-js';
 import type {
   GroupMetadataLike,
   GroupParticipant,
+  LowLevelLike,
   MusicAudioOptions,
   MusicClient,
   MusicEventSource,
   MusicListPayload,
   MusicMessageSender,
+  RawNode,
   VoipCoordinatorLike,
 } from '../../commands/compat.ts';
 
@@ -146,6 +148,19 @@ export function createMusicClient(deps: MusicClientDeps): MusicClient {
   const voip = (): VoipCoordinatorLike | undefined =>
     (deps.getClient() as unknown as { voip?: VoipCoordinatorLike } | null)?.voip;
 
+  // The transport node is structurally a RawNode; the cast keeps the music
+  // engine free of a direct zapo-js type import.
+  const lowlevel = (): LowLevelLike | undefined => {
+    const client = deps.getClient();
+    if (!client) return undefined;
+    const raw = client.lowlevel;
+    return {
+      query: (node: RawNode, timeoutMs?: number) =>
+        raw.query(node as never, timeoutMs) as unknown as Promise<RawNode>,
+      sendNode: (node: RawNode) => raw.sendNode(node as never),
+    };
+  };
+
   const metadata = async (groupJid: string): Promise<GroupMetadataLike> => {
     const meta = await requireClient().group.queryGroupMetadata(groupJid);
     const participants = meta.participants.map((participant): GroupParticipant => {
@@ -168,6 +183,9 @@ export function createMusicClient(deps: MusicClientDeps): MusicClient {
     },
     get voip(): VoipCoordinatorLike | undefined {
       return voip();
+    },
+    get lowlevel(): LowLevelLike | undefined {
+      return lowlevel();
     },
     get isOpen(): boolean {
       return deps.isConnected();

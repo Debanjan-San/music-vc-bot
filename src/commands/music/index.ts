@@ -1,6 +1,7 @@
 import type { CommandRegistry } from '../registry.ts';
 import { toBotCommand } from '../compat.ts';
 import type { MusicRuntime } from '../compat.ts';
+import calllink from './calllink.ts';
 import loop from './loop.ts';
 import nowplaying from './nowplaying.ts';
 import radio from './radio.ts';
@@ -14,6 +15,8 @@ import stop from './stop.ts';
 import stoploop from './stoploop.ts';
 import togglepause from './togglepause.ts';
 import volume from './volume.ts';
+import vcplayv from './vcplayv.ts';
+import vcstop from './vcstop.ts';
 
 export const musicCommandDefinitions = [
   play,
@@ -29,6 +32,9 @@ export const musicCommandDefinitions = [
   stoploop,
   shuffle,
   radio,
+  calllink,
+  vcplayv,
+  vcstop,
 ] as const;
 
 export function registerMusicCommands(registry: CommandRegistry, runtime: MusicRuntime): void {

@@ -2,7 +2,7 @@
 
 ![License](https://img.shields.io/github/license/Debanjan-San/music-vc-bot) ![Node](https://img.shields.io/badge/node-%3E%3D22.18-brightgreen)
 
-Single-account WhatsApp music bot. It links one WhatsApp number through a website pair code, stores the session in Postgres, and plays music inside WhatsApp group voice calls. Playlists, queue controls, an encrypted YouTube cookie, and Termux support are built in.
+Single-account WhatsApp music bot. It links one WhatsApp number through a website pair code, stores the session in Postgres, and plays music inside WhatsApp group voice calls. It can also stream YouTube videos onto WhatsApp call links. Playlists, queue controls, an encrypted YouTube cookie, and Termux support are built in.
 
 > **Author:** Debanjan-San
 > **License:** MIT (see [LICENSE](LICENSE))
@@ -12,6 +12,8 @@ Single-account WhatsApp music bot. It links one WhatsApp number through a websit
 
 - Pair one WhatsApp number from the website with an 8 digit code. No login page, no admin token.
 - Music in group voice calls: the bot creates a silent voice chat in small groups, and joins an existing voice chat when you ring it.
+- Video streaming on call links: `.vcplayv <YouTube URL>` makes the bot create a WhatsApp video call link, join it, and stream the video + audio into the call. Anyone who opens the link watches. Quality and duration limits auto-scale to the server's CPU/RAM (see Video streaming).
+- Call links on demand: `.vclink` creates, previews, and joins reusable `call.whatsapp.com` links (audio or video, waiting-room aware).
 - Playlists stay together as containers. You can loop one song, loop the whole playlist, or shuffle only the playlist, and still add normal songs after it.
 - Live radio from the free Radio Browser directory (about 40k stations): browse by country and city with list buttons, search by station name, or type `.radio <country>` / `.radio <country> <city>` directly. Stations play in the same queue as songs, with automatic reconnect.
 - Interactive now playing list with buttons for pause, skip, stop, and loop.
@@ -29,6 +31,8 @@ All commands are group only. The bot ignores direct messages. Default prefix is 
 | `.ping` | Replies with latency, for example `Pong! 12ms` |
 | `.menu` | Lists all commands grouped by category |
 | `.vcplay <song, YouTube URL or playlist URL>` | Queue and play a song or a whole playlist in the voice chat |
+| `.vcplayv <song or YouTube URL>` | Stream the video on a WhatsApp call link: the bot replies with the link and streams into it |
+| `.vcstop` | Stop the call-link video stream and leave the call (admin) |
 | `.radio [country \| country city \| search <query>]` | Browse live radio by country/city or search stations, then play one in the voice chat |
 | `.skip` | Skip the current track (vote skip for normal members) |
 | `.stop` | Stop playback, clear the queue, leave the call |
@@ -41,6 +45,7 @@ All commands are group only. The bot ignores direct messages. Default prefix is 
 | `.loop <off, track, queue>` | Set global loop mode |
 | `.stoploop` | Turn loop off |
 | `.shuffle` | Shuffle the upcoming queue |
+| `.vclink [audio] \| preview <link> \| join <link>` | Create, preview, or join a WhatsApp call link |
 
 Radio behavior worth knowing:
 
@@ -53,6 +58,34 @@ Playlist behavior worth knowing:
 - A playlist URL adds every track as one playlist, capped by the queue limit.
 - `.loop playlist` style behavior is handled per playlist inside the queue manager (`setPlaylistLoop`): loop the current track, loop the whole playlist, or play once.
 - Normal songs added after a playlist play after it. The queue is one ordered list, playlists are tagged groups inside it.
+
+## System requirements
+
+| Requirement | Minimum | Recommended | Comfortable |
+| --- | --- | --- | --- |
+| CPU | 2 cores | 4 cores | 8 cores |
+| RAM | 2 GB | 4 GB | 8 GB |
+| Video (`.vcplayv`) | 240p @15fps, ≤10 min videos | 360p @24fps, ≤30 min | 480p @24fps, ≤60 min |
+
+- **Runtime:** Node `>=22.18.0` with `pnpm`. TypeScript runs directly, no build step.
+- **Database:** one Postgres (hosted free tiers work; local Docker Postgres via `docker compose up postgres` also works). The WhatsApp session lives there, so redeploys do not need re-pairing.
+- **Binaries on PATH:** `ffmpeg` and `yt-dlp` (override yt-dlp with `YTDLP_PATH`).
+- **Process:** exactly **one** always-on instance. A database lease stops a second instance.
+- **Network:** outbound access to WhatsApp, YouTube, and the Radio Browser directory.
+- **Termux / Android arm64:** supported via the werift WebRTC stand-in and voip patch (see below). A modern phone (8 cores / 8 GB) runs the comfortable tier.
+
+## Video streaming (`.vcplayv`)
+
+`.vcplayv <song or YouTube URL>` works differently from `.vcplay`:
+
+1. The bot resolves the video and checks it against the server's video profile (spec-based limits above).
+2. It creates a WhatsApp **video call link**, joins the call, and replies in chat with the link.
+3. Encoders start when the first person opens the link: the bot downloads the video at profile quality, then streams H.264 video + audio into the call in realtime.
+4. `.vcstop` (admin) ends the stream and leaves the call. One link stream per group; starting a new one replaces the old.
+
+Queue controls (`.skip`, `.loop`, …) apply to the `.vcplay` voice-chat queue, not to link streams. Over-limit videos are rejected before streaming starts; set `MUSIC_VIDEO=off` to disable `.vcplayv` entirely.
+
+Lip sync: voices can sit behind the picture by the jitter-buffer delay, so the bot trims the first 300ms of audio by default. Tune with `MUSIC_VIDEO_AUDIO_DELAY_MS` (positive = voices lag, drop more; negative = voices lead, delay audio start).
 
 ## Quick start (local or Termux)
 
@@ -206,6 +239,11 @@ Only two are required in production: `DATABASE_URL` and `SESSION_ENCRYPTION_KEYS
 | `COMMAND_PREFIX` | `.` | 1 to 3 characters. |
 | `APP_MODE` | `all` | `all` (bot + website), `bot`, or `web`. |
 | `MUSIC_CHAT_AUDIO_FALLBACK` | `true` | Set `false` to never send audio files to chat. |
+| `MUSIC_VIDEO` | on | Set `off` to disable `.vcplayv` video streaming. |
+| `MUSIC_VIDEO_MAX_HEIGHT` | auto (240/360/480 by CPU/RAM) | Cap `.vcplayv` video height. |
+| `MUSIC_VIDEO_FPS` | auto (15/24) | Cap `.vcplayv` frame rate. |
+| `MUSIC_VIDEO_MAX_SECONDS` | auto (600/1800/3600 by CPU/RAM) | Max `.vcplayv` video duration. |
+| `MUSIC_VIDEO_AUDIO_DELAY_MS` | `300` | Lip-sync trim for `.vcplayv` (positive: voices lag; negative: voices lead). |
 | `VOIP_MAX_CONCURRENT_CALLS` | `1` | Keep at 1 on small hosts. |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error`, `silent`. |
 
@@ -230,8 +268,8 @@ src/
     registry.ts             command registry and context types
     compat.ts               bridge from the zylis music engine
     general.ts              ping and menu
-    music/                  the 12 music commands
-  features/music/           music engine: player service and queue manager
+    music/                  music, radio, video-link and call-link commands
+  features/music/           music engine: player service, queue manager, call links, video feed + limits
   features/download/        YouTube search, playlist listing, downloads, cookie file
   adapters/
     zapo/                   live WhatsApp adapter, history sync off
@@ -252,7 +290,7 @@ tests/                      node:test suites
 ## Testing
 
 ```bash
-pnpm test        # node --test, 100 tests
+pnpm test        # node --test, 106 tests
 pnpm typecheck   # tsc --noEmit
 ```
 

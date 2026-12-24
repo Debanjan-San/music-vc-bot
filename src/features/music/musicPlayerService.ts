@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import { CallState } from '@zapo-js/voip';
 import type { ZapoClientAdapter } from '../../commands/compat.ts';
@@ -9,7 +10,13 @@ import {
   listYoutubePlaylist,
   searchYoutube,
   youtubeAudioDl,
+  youtubeDl,
 } from '../download/youtube.ts';
+import { AnnexBSplitter, ffmpegVideoArgs } from './videoFeed.ts';
+import { currentVideoProfile, widthForHeight, type VideoProfile } from './videoLimits.ts';
+import { CAPABILITY_VIDEO_OFFER, createCallLink, parseCallLink } from './callLink.ts';
+import { parseRelayFromAck } from '../../../node_modules/@zapo-js/voip/dist/relay/relay-ack.js';
+import { readGroupCallRoster } from '../../../node_modules/@zapo-js/voip/dist/signaling/group-info.js';
 import {
   formatDuration,
   MUSIC_LIMITS,
@@ -172,6 +179,10 @@ function ensureCallListeners(client: ZapoClientAdapter): void {
       state.ffmpegProc.kill('SIGKILL');
       state.ffmpegProc = null;
     }
+    if (state.videoProc && !state.videoProc.killed) {
+      state.videoProc.kill('SIGKILL');
+      state.videoProc = null;
+    }
     if (wasActive && state.isPlaying && !state.stopRequested) {
       state.stopRequested = true;
       void client
@@ -196,6 +207,7 @@ function makeTrack(params: {
   durationSec?: number;
   requestedBy: string;
   requestedByPhone: string;
+  video?: boolean;
 }): MusicTrack {
   return {
     id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
@@ -205,19 +217,31 @@ function makeTrack(params: {
     durationSec: params.durationSec || 0,
     requestedBy: params.requestedBy,
     requestedByPhone: params.requestedByPhone,
+    ...(params.video ? { video: true } : {}),
   };
 }
 
 async function resolveTrack(
   query: string,
   requestedBy: string,
-  requestedByPhone: string
+  requestedByPhone: string,
+  video = false
 ): Promise<MusicTrack> {
   const isUrl = /^https?:\/\//i.test(query.trim());
   const url = isUrl ? query.trim() : await searchYoutube(query);
   const info = await getYouTubeInfo(url).catch(() => null);
   const durationSec = info?.durationSec || 0;
-  if (durationSec > MAX_TRACK_SECONDS) {
+  if (video) {
+    const profile = currentVideoProfile();
+    if (!profile.allowVideo) {
+      throw new Error('video streaming is disabled on this server - use vcplay for audio');
+    }
+    if (durationSec > profile.maxDurationSec) {
+      throw new Error(
+        `it is ${formatDuration(durationSec)} long, and on this server video is limited to ${formatDuration(profile.maxDurationSec)} (${profile.label})`
+      );
+    }
+  } else if (durationSec > MAX_TRACK_SECONDS) {
     throw new Error(
       `it is ${formatDuration(durationSec)} long, and only tracks under 7 minutes are played`
     );
@@ -229,6 +253,7 @@ async function resolveTrack(
     durationSec,
     requestedBy,
     requestedByPhone,
+    ...(video ? { video: true } : {}),
   });
 }
 
@@ -236,12 +261,15 @@ async function resolveTrack(
 async function resolvePlaylistTracks(
   url: string,
   requestedBy: string,
-  requestedByPhone: string
+  requestedByPhone: string,
+  video = false
 ): Promise<{ tracks: MusicTrack[] } | { error: string }> {
   try {
     const entries = await listYoutubePlaylist(url);
+    const profile = video ? currentVideoProfile() : null;
+    const limit = video && profile ? profile.maxDurationSec : MAX_TRACK_SECONDS;
     const tracks = entries
-      .filter((entry) => !entry.durationSec || entry.durationSec <= MAX_TRACK_SECONDS)
+      .filter((entry) => !entry.durationSec || entry.durationSec <= limit)
       .map((entry) =>
         makeTrack({
           url: `https://www.youtube.com/watch?v=${entry.id}`,
@@ -249,10 +277,15 @@ async function resolvePlaylistTracks(
           durationSec: entry.durationSec,
           requestedBy,
           requestedByPhone,
+          ...(video ? { video: true } : {}),
         })
       );
     if (tracks.length === 0) {
-      return { error: 'No tracks under 7 minutes were found in that playlist.' };
+      return {
+        error: video
+          ? `No videos within this server's video limit (${profile ? formatDuration(profile.maxDurationSec) : 'unknown'}) were found in that playlist.`
+          : 'No tracks under 7 minutes were found in that playlist.',
+      };
     }
     return { tracks };
   } catch (err: unknown) {
@@ -265,10 +298,11 @@ async function resolvePlaylistTracks(
 async function tryResolveTrack(
   query: string,
   requestedBy: string,
-  requestedByPhone: string
+  requestedByPhone: string,
+  video = false
 ): Promise<{ track: MusicTrack } | { error: string }> {
   try {
-    return { track: await resolveTrack(query, requestedBy, requestedByPhone) };
+    return { track: await resolveTrack(query, requestedBy, requestedByPhone, video) };
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
     return { error: `Could not find "${query}": ${message}. Try another song name or a YouTube link.` };
@@ -724,6 +758,128 @@ async function streamTrackViaVoip(
   });
 }
 
+/** Downloads the video file once (at the server profile's quality); ffmpeg then reads it locally. */
+async function acquireVideo(
+  track: MusicTrack,
+  profile: VideoProfile
+): Promise<{ filePath: string; cleanup: () => Promise<void> }> {
+  const dl = await youtubeDl(track.url, { quality: `${profile.height}p`, maxBytes: Infinity });
+  return { filePath: dl.filePath, cleanup: dl.cleanup };
+}
+
+/**
+ * Streams a track as video into the active call alongside the audio pump.
+ * Enables the bot camera (or screen share when MUSIC_VIDEO_MODE=share),
+ * encodes H.264 Annex-B with ffmpeg, splits access units, and feeds them.
+ * Resolves when the encoder ends or the track is skipped/stopped.
+ */
+async function streamVideoViaVoip(
+  client: ZapoClientAdapter,
+  state: GroupMusicState,
+  videoPath: string,
+  callId: string,
+  profile: VideoProfile
+): Promise<void> {
+  const voip = client.voip!;
+  if (!voip.getCall(callId) || !voip.setVideoEnabled || !voip.feedLiveVideo) {
+    console.warn('[video] voip coordinator cannot send video');
+    return;
+  }
+
+  const shareMode = process.env.MUSIC_VIDEO_MODE === 'share';
+  for (const cid of Array.from(state.callIds.keys())) {
+    try {
+      await voip.setVideoEnabled(cid, true);
+      if (shareMode && voip.setScreenShare) await voip.setScreenShare(cid, true);
+      console.log(`[video] camera ${shareMode ? 'share' : 'on'} enabled for ${cid}`);
+    } catch (err: unknown) {
+      console.warn(
+        `[video] enable video failed for ${cid}: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
+  }
+
+  await new Promise<void>((resolve) => {
+    const proc = spawn(
+      ffmpegPath(),
+      ffmpegVideoArgs(videoPath, {
+        width: widthForHeight(profile.height),
+        height: profile.height,
+        fps: profile.fps,
+      }),
+      {
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }
+    );
+    state.videoProc = proc;
+    console.log(`[video] ffmpeg started pid=${proc.pid ?? '-'} for ${videoPath}`);
+
+    const splitter = new AnnexBSplitter();
+    let frames = 0;
+    let packets = 0;
+    let loggedFirst = false;
+
+    const feed = (unit: Uint8Array): void => {
+      if (state.skipRequested || state.stopRequested) return;
+      pruneEndedCalls(voip, state);
+      const timestampUs = Math.round((frames * 1_000_000) / profile.fps);
+      for (const cid of Array.from(state.callIds.keys())) {
+        try {
+          const sent = voip.feedLiveVideo!(cid, unit, timestampUs) ?? 0;
+          packets += sent;
+          if (sent > 0 && !loggedFirst) {
+            loggedFirst = true;
+            console.log(`[video] first frame went out: ${sent} packets to ${cid}`);
+          }
+        } catch (err: unknown) {
+          console.warn(
+            `[video] feedLiveVideo failed for ${cid}: ${err instanceof Error ? err.message : String(err)}`
+          );
+          state.callIds.delete(cid);
+        }
+      }
+      frames += 1;
+      if (voip.requestVideoKeyFrame && frames % 45 === 0) {
+        for (const cid of Array.from(state.callIds.keys())) {
+          try {
+            voip.requestVideoKeyFrame(cid);
+          } catch {
+            // ignore: next GOP keyframe arrives within a second anyway
+          }
+        }
+      }
+    };
+
+    proc.stdout.on('data', (chunk: Buffer) => {
+      for (const unit of splitter.push(chunk)) feed(unit);
+    });
+
+    proc.on('error', (err: Error) => {
+      console.warn(`[video] ffmpeg error: ${err.message}`);
+      resolve();
+    });
+    proc.on('close', (code, signal) => {
+      for (const unit of splitter.flush()) feed(unit);
+      console.log(
+        `[video] ffmpeg closed code=${code ?? '-'} signal=${signal ?? '-'} frames=${frames} packets=${packets}`
+      );
+      if (state.videoProc === proc) state.videoProc = null;
+      resolve();
+    });
+
+    proc.stderr.on('data', () => undefined);
+  });
+
+  if (shareMode && voip.setScreenShare) {
+    for (const cid of Array.from(state.callIds.keys())) {
+      await Promise.resolve(voip.setScreenShare?.(cid, false)).catch(() => undefined);
+    }
+  }
+  for (const cid of Array.from(state.callIds.keys())) {
+    await Promise.resolve(voip.setVideoEnabled?.(cid, false)).catch(() => undefined);
+  }
+}
+
 async function sendNowPlayingCard(
   client: ZapoClientAdapter,
   state: GroupMusicState,
@@ -734,7 +890,7 @@ async function sendNowPlayingCard(
   const isRadio = track.source === 'radio';
   const text = isRadio
     ? `Now Playing\nStation: ${track.title}\nChannel: ${track.author}\nDuration: Live\nRequested By: ${track.requestedBy}\nMode: ${modeLabel}\nQueue: ${state.queue.length} upcoming • Vol ${state.volume}%`
-    : `Now Playing\nTrack: ${track.title}\nChannel: ${track.author}\nDuration: ${track.durationSec ? formatDuration(track.durationSec) : 'Live / Auto'}\nRequested By: ${track.requestedBy}\nMode: ${modeLabel}\nQueue: ${state.queue.length} upcoming • Vol ${state.volume}% • Loop ${state.loopMode}`;
+    : `Now Playing\nTrack: ${track.title}\nChannel: ${track.author}\nDuration: ${track.durationSec ? formatDuration(track.durationSec) : 'Live / Auto'}\nRequested By: ${track.requestedBy}\nMode: ${modeLabel}${track.video ? ` • 📺 Video ${currentVideoProfile().label}` : ''}\nQueue: ${state.queue.length} upcoming • Vol ${state.volume}% • Loop ${state.loopMode}`;
 
   const sections = [
     {
@@ -875,9 +1031,28 @@ async function runGroupLoop(client: ZapoClientAdapter, state: GroupMusicState): 
       state.skipRequested = false;
       state.skipVotes.clear();
 
+      // Video tracks get the server profile's duration limit (spec-based);
+      // anything over it falls back to audio-only with a note. Plain audio
+      // tracks keep the 7-minute rule.
+      const profile = currentVideoProfile();
+      const wantVideo =
+        next.video === true &&
+        profile.allowVideo &&
+        (next.durationSec === 0 || next.durationSec <= profile.maxDurationSec);
+      if (next.video && !wantVideo) {
+        await client
+          .send(state.groupJid)
+          .text(
+            profile.allowVideo
+              ? `📺 *${next.title}* is ${formatDuration(next.durationSec)} - over this server's video limit (${formatDuration(profile.maxDurationSec)} @ ${profile.label}). Playing audio only.`
+              : `📺 Video is disabled on this server. Playing *${next.title}* as audio only.`
+          )
+          .then(undefined, () => null);
+      }
+
       // Playlist entries can have an unknown duration at queue time: skip
       // anything that turns out to be 7 minutes or longer.
-      if (next.durationSec > MAX_TRACK_SECONDS) {
+      if (!next.video && next.durationSec > MAX_TRACK_SECONDS) {
         await client
           .send(state.groupJid)
           .text(`⏭️ Skipped *${next.title}*: it is longer than 7 minutes.`)
@@ -926,6 +1101,31 @@ async function runGroupLoop(client: ZapoClientAdapter, state: GroupMusicState): 
               if (state.skipRequested || state.stopRequested || state.callIds.size === 0) break;
               console.warn(`[music] radio stream ended, reconnect ${attempt}/5 for ${state.groupJid}`);
               await new Promise((r) => setTimeout(r, 2_000));
+            }
+          } else if (wantVideo) {
+            let video: Awaited<ReturnType<typeof acquireVideo>> | null = null;
+            try {
+              video = await acquireVideo(next, profile);
+            } catch (err: unknown) {
+              console.warn(
+                `[video] download failed for ${state.groupJid}, audio only: ${err instanceof Error ? err.message : String(err)}`
+              );
+              await client
+                .send(state.groupJid)
+                .text(`📺 Could not load the video for *${next.title}* - playing audio only.`)
+                .then(undefined, () => null);
+            }
+            if (video) {
+              try {
+                await Promise.all([
+                  streamTrackViaVoip(client, state, audioFile, callId),
+                  streamVideoViaVoip(client, state, video.filePath, callId, profile),
+                ]);
+              } finally {
+                await video.cleanup().catch(() => undefined);
+              }
+            } else {
+              await streamTrackViaVoip(client, state, audioFile, callId);
             }
           } else {
             await streamTrackViaVoip(client, state, audioFile, callId);
@@ -1005,6 +1205,224 @@ async function runGroupLoop(client: ZapoClientAdapter, state: GroupMusicState): 
   }
 }
 
+/**
+ * A video stream hosted on a WhatsApp call link (see startVideoLink).
+ * One per group; starting a new one replaces the old.
+ */
+interface LinkStreamState {
+  readonly groupJid: string;
+  readonly callId: string;
+  videoProc: ReturnType<typeof spawn> | null;
+  audioProc: ReturnType<typeof spawn> | null;
+  silenceTimer: NodeJS.Timeout | null;
+  stopRequested: boolean;
+}
+
+const linkStreams = new Map<string, LinkStreamState>();
+
+function linkRequestId(): string {
+  return randomBytes(16).toString('hex').toUpperCase();
+}
+
+async function runLinkStream(
+  client: ZapoClientAdapter,
+  state: LinkStreamState,
+  track: MusicTrack,
+  profile: VideoProfile
+): Promise<void> {
+  const voip: any = client.voip;
+  let videoFile: { filePath: string; cleanup: () => Promise<void> } | null = null;
+  let finishedNaturally = false;
+  let audioStarted = false;
+
+  try {
+    videoFile = await acquireVideo(track, profile);
+
+    // No silence keeper: queued silence would sit ahead of the real audio
+    // in the jitter buffer and push voices late against the picture.
+
+    // Encoders start only when the call goes active (a peer joined via the
+    // link) so both content clocks begin together.
+    const activeDeadline = Date.now() + 10 * 60_000;
+    let active = false;
+    while (Date.now() < activeDeadline && !state.stopRequested) {
+      const st: any = voip.getCall(state.callId);
+      const callState: string | undefined = st?.stateData?.state ?? st?.state;
+      if (callState === 'active') {
+        active = true;
+        break;
+      }
+      if (!st || callState === 'ended') break;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    if (!active) {
+      if (!state.stopRequested) {
+        await client
+          .send(state.groupJid)
+          .text('📺 No one joined the video call in time - stream cancelled.')
+          .then(undefined, () => null);
+      }
+      return;
+    }
+
+    // Default +300ms: audio playout sits behind the jitter buffer while
+    // video renders on content timestamps, so voices lag without a trim.
+    const audioDelayMs = Math.floor(
+      Number(process.env.MUSIC_VIDEO_AUDIO_DELAY_MS ?? 300) || 0
+    );
+    const { pauseMs } = voip.getFeedWatermarksMs();
+    let ring = Buffer.allocUnsafe(262144);
+    let ringLen = 0;
+    const samples = new Float32Array(320);
+    let drainChain: Promise<void> = Promise.resolve();
+    // Optional A/V alignment trim: positive MUSIC_VIDEO_AUDIO_DELAY_MS drops
+    // that many ms of initial audio (use when voices lag the picture).
+    let trimRemaining =
+      Math.max(0, audioDelayMs) * 64;
+    const drain = async (): Promise<void> => {
+      while (ringLen >= 1280 && !state.stopRequested) {
+        try {
+          let bufferedMs = voip.getLiveBufferMs(state.callId);
+          while (bufferedMs > pauseMs && !state.stopRequested) {
+            await new Promise((r) => setTimeout(r, 10));
+            bufferedMs = voip.getLiveBufferMs(state.callId);
+          }
+        } catch {
+          return;
+        }
+        if (state.stopRequested) return;
+        if (trimRemaining > 0) {
+          const drop = Math.min(trimRemaining, ringLen - (ringLen % 4));
+          if (drop > 0) {
+            ring.copy(ring, 0, drop, ringLen);
+            ringLen -= drop;
+            trimRemaining -= drop;
+            continue;
+          }
+        }
+        for (let i = 0; i < 320; i += 1) samples[i] = ring.readFloatLE(i * 4);
+        ring.copy(ring, 0, 1280, ringLen);
+        ringLen -= 1280;
+        if (ringLen < 64000) state.audioProc?.stdout?.resume();
+        try {
+          voip.feedLiveAudio(state.callId, samples);
+        } catch {
+          return;
+        }
+      }
+    };
+
+    const spawnAudio = (): void => {
+      if (audioStarted || state.stopRequested) return;
+      audioStarted = true;
+      state.audioProc = spawn(
+        ffmpegPath(),
+        [
+          '-v', 'error',
+          '-re',
+          '-i', videoFile!.filePath,
+          '-vn', '-ac', '1', '-ar', '16000',
+          '-f', 'f32le', 'pipe:1',
+        ],
+        { stdio: ['ignore', 'pipe', 'pipe'] }
+      );
+      state.audioProc.stderr?.on('data', () => undefined);
+      state.audioProc.stdout?.on('data', (chunk: Buffer) => {
+        if (ringLen + chunk.length > ring.length) {
+          const grown = Buffer.allocUnsafe(Math.max(ring.length * 2, ringLen + chunk.length));
+          ring.copy(grown, 0, 0, ringLen);
+          ring = grown;
+        }
+        chunk.copy(ring, ringLen);
+        ringLen += chunk.length;
+        if (ringLen > 256000) state.audioProc?.stdout?.pause();
+        drainChain = drainChain.then(drain, drain);
+      });
+    };
+
+    await new Promise<void>((resolve) => {
+      const proc = spawn(
+        ffmpegPath(),
+        [
+          '-re',
+          ...ffmpegVideoArgs(videoFile!.filePath, {
+            width: widthForHeight(profile.height),
+            height: profile.height,
+            fps: profile.fps,
+          }),
+        ],
+        { stdio: ['ignore', 'pipe', 'pipe'] }
+      );
+      state.videoProc = proc;
+      const splitter = new AnnexBSplitter();
+      let frames = 0;
+      let packets = 0;
+      let firstSentLogged = false;
+
+      proc.stdout?.on('data', (chunk: Buffer) => {
+        for (const unit of splitter.push(chunk)) {
+          if (state.stopRequested) return;
+          // Content-time timestamps (frame n at n/fps) so receiver lip-sync
+          // aligns with audio content starting at the first packet.
+          const timestampUs = Math.round((frames * 1_000_000) / profile.fps);
+          try {
+            const sent: number = voip.feedLiveVideo(state.callId, unit, timestampUs) ?? 0;
+            packets += sent;
+            if (sent > 0 && !firstSentLogged) {
+              firstSentLogged = true;
+              console.log(`[video-link] first frame on wire: ${sent} packets (${profile.label})`);
+              // Negative delay = hold audio start (voice was leading);
+              // positive delay trims initial audio in drain (voice lagging).
+              if (audioDelayMs < 0) setTimeout(spawnAudio, -audioDelayMs);
+              else spawnAudio();
+            }
+          } catch (err: unknown) {
+            console.warn(
+              `[video-link] feed failed: ${err instanceof Error ? err.message : String(err)}`
+            );
+            return;
+          }
+          frames += 1;
+          if (frames % 48 === 0) {
+            try {
+              voip.requestVideoKeyFrame?.(state.callId);
+            } catch {
+              // ignore
+            }
+          }
+        }
+      });
+      proc.on('error', (err: Error) => console.warn(`[video-link] ffmpeg error: ${err.message}`));
+      proc.stderr?.on('data', () => undefined);
+      proc.on('close', () => resolve());
+      if (state.stopRequested && !proc.killed) proc.kill('SIGKILL');
+    });
+    finishedNaturally = !state.stopRequested;
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn(`[video-link] stream failed for ${state.groupJid}: ${msg}`);
+    if (!state.stopRequested) {
+      await client
+        .send(state.groupJid)
+        .text(`📺 Video stream failed: ${msg}`)
+        .then(undefined, () => null);
+    }
+  } finally {
+    if (state.silenceTimer) clearInterval(state.silenceTimer);
+    if (state.videoProc && !state.videoProc.killed) state.videoProc.kill('SIGKILL');
+    if (state.audioProc && !state.audioProc.killed) state.audioProc.kill('SIGKILL');
+    if (videoFile) await videoFile.cleanup().catch(() => undefined);
+    if (linkStreams.get(state.groupJid) === state) linkStreams.delete(state.groupJid);
+    await voip?.leaveCall?.(state.callId).catch(() => undefined);
+    if (finishedNaturally) {
+      await client
+        .send(state.groupJid)
+        .text('📺 Video stream finished.')
+        .then(undefined, () => null);
+    }
+  }
+}
+
 export class MusicPlayerService {
   static async enqueueAndPlay(params: {
     client: ZapoClientAdapter;
@@ -1013,6 +1431,8 @@ export class MusicPlayerService {
     requestedBy: string;
     requestedByPhone: string;
     isPrivileged: boolean;
+    /** Stream as video (subject to the server video profile limits). */
+    video?: boolean;
   }): Promise<
     | {
         track: MusicTrack;
@@ -1098,12 +1518,13 @@ export class MusicPlayerService {
       const resolved = await resolvePlaylistTracks(
         params.query,
         params.requestedBy,
-        params.requestedByPhone
+        params.requestedByPhone,
+        params.video === true
       );
       if ('error' in resolved) return resolved;
       tracks = resolved.tracks;
     } else {
-      const resolved = await tryResolveTrack(params.query, params.requestedBy, params.requestedByPhone);
+      const resolved = await tryResolveTrack(params.query, params.requestedBy, params.requestedByPhone, params.video === true);
       if ('error' in resolved) return resolved;
       tracks = [resolved.track];
     }
@@ -1203,6 +1624,9 @@ export class MusicPlayerService {
     if (state.ffmpegProc && !state.ffmpegProc.killed) {
       state.ffmpegProc.kill('SIGKILL');
     }
+    if (state.videoProc && !state.videoProc.killed) {
+      state.videoProc.kill('SIGKILL');
+    }
     return true;
   }
 
@@ -1213,6 +1637,148 @@ export class MusicPlayerService {
    */
   static watchIncomingCalls(client: ZapoClientAdapter): void {
     ensureCallListeners(client);
+  }
+
+  /**
+   * Starts a video stream on a fresh WhatsApp call link: creates the link,
+   * joins it (raw link_join + seeded voip joinable entry so media can
+   * attach), and streams the resolved YouTube video into the call in the
+   * background. The caller replies with `link.url` for users to open.
+   * Encoders start when the first peer joins via the link.
+   */
+  static async startVideoLink(params: {
+    client: ZapoClientAdapter;
+    groupJid: string;
+    query: string;
+    requestedBy: string;
+    requestedByPhone: string;
+  }): Promise<{ link: string; track: MusicTrack } | { error: string }> {
+    const resolved = await tryResolveTrack(
+      params.query,
+      params.requestedBy,
+      params.requestedByPhone,
+      true
+    );
+    if ('error' in resolved) return resolved;
+    const track = resolved.track;
+    const profile = currentVideoProfile();
+
+    const voip: any = params.client.voip;
+    if (!params.client.lowlevel || !voip?.manager) {
+      return { error: 'Video links are unavailable on this server (voip media not attached).' };
+    }
+
+    // One link stream per group: replace any running one.
+    await MusicPlayerService.stopVideoLink(params.client, params.groupJid).catch(() => false);
+
+    let linkUrl: string;
+    try {
+      const link = await createCallLink(params.client, 'video', 20000);
+      linkUrl = link.url;
+    } catch (err: unknown) {
+      return { error: `Could not create a call link: ${err instanceof Error ? err.message : String(err)}` };
+    }
+
+    const parsed = parseCallLink(linkUrl);
+    if (!parsed) return { error: 'WhatsApp returned an unusable call link.' };
+
+    // Raw link_join so we keep the full ack (group_info + roster) for seeding.
+    let joinAck: any;
+    try {
+      joinAck = await params.client.lowlevel.query(
+        {
+          tag: 'call',
+          attrs: { id: linkRequestId(), to: ':0@call' },
+          content: [
+            {
+              tag: 'link_join',
+              attrs: { token: parsed.token, media: 'video' },
+              content: [
+                { tag: 'audio', attrs: { enc: 'opus', rate: '16000' } },
+                { tag: 'video', attrs: { dec: 'H264', device_orientation: '0' } },
+                { tag: 'net', attrs: { medium: '2' } },
+                { tag: 'capability', attrs: { ver: '1' }, content: CAPABILITY_VIDEO_OFFER },
+              ],
+            },
+          ],
+        },
+        20000
+      );
+    } catch (err: unknown) {
+      return { error: `Could not join the call link: ${err instanceof Error ? err.message : String(err)}` };
+    }
+
+    const ackChildren: any[] = Array.isArray(joinAck.content) ? joinAck.content : [];
+    const groupInfo: any = ackChildren.find((c: any) => c.tag === 'group_info');
+    if (!groupInfo) {
+      return { error: 'WhatsApp placed the bot in a waiting room - admit the bot from the call, then retry.' };
+    }
+    const callId: string = groupInfo.attrs['call-id'] ?? '';
+    const callCreator: string = groupInfo.attrs['call-creator'] ?? '';
+
+    const relay: any = parseRelayFromAck(joinAck as never);
+    const roster: any = readGroupCallRoster(joinAck as never);
+    const participants: any[] = roster?.kind === 'roster' ? roster.participants : [];
+
+    const manager: any = voip.manager;
+    manager.joinableCalls.calls.set(callId, {
+      callId,
+      callCreator,
+      groupJid: groupInfo.attrs['group-jid'] ?? null,
+      cause: 'link',
+      mediaType: 'video',
+      voipSettings: undefined,
+      relayData: relay,
+      relayTransactionId: Number(groupInfo.attrs['transaction-id'] ?? 0) || null,
+      participants,
+      rosterTransactionId: Number(groupInfo.attrs['transaction-id'] ?? 0) || null,
+    });
+
+    // Brief wait for a relay-bearing group_update, then attach media.
+    const relayDeadline = Date.now() + 3000;
+    while (Date.now() < relayDeadline) {
+      const entry: any = manager.joinableCalls.calls.get(callId);
+      if (entry?.relayData?.endpoints?.length > 0) break;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+
+    try {
+      await voip.joinCall(callId);
+      await voip.setVideoEnabled(callId, true);
+      try {
+        voip.setExternalAudioMode(callId, true);
+      } catch {
+        // optional
+      }
+    } catch (err: unknown) {
+      return { error: `Could not attach media to the call: ${err instanceof Error ? err.message : String(err)}` };
+    }
+
+    const state: LinkStreamState = {
+      groupJid: params.groupJid,
+      callId,
+      videoProc: null,
+      audioProc: null,
+      silenceTimer: null,
+      stopRequested: false,
+    };
+    linkStreams.set(params.groupJid, state);
+    void runLinkStream(params.client, state, track, profile);
+    return { link: linkUrl, track };
+  }
+
+  /** Stops the group's call-link video stream, if any. */
+  static async stopVideoLink(client: ZapoClientAdapter, groupJid: string): Promise<boolean> {
+    const state = linkStreams.get(groupJid);
+    if (!state) return false;
+    state.stopRequested = true;
+    if (state.silenceTimer) clearInterval(state.silenceTimer);
+    if (state.videoProc && !state.videoProc.killed) state.videoProc.kill('SIGKILL');
+    if (state.audioProc && !state.audioProc.killed) state.audioProc.kill('SIGKILL');
+    linkStreams.delete(groupJid);
+    const voip: any = client.voip;
+    await voip?.leaveCall?.(state.callId).catch(() => undefined);
+    return true;
   }
 
   static async stop(client: ZapoClientAdapter, groupJid: string): Promise<boolean> {
